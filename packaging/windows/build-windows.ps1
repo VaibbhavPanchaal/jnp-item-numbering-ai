@@ -2,6 +2,7 @@
 .SYNOPSIS
   End-to-end Windows build script for JNP AI Item Numbering System.
   Outputs Inno Setup installer slices (Setup.exe + Setup-1.bin ...) under dist-installer\.
+  Compatible with both PowerShell 5.1 (Windows 10/11 built-in) and PowerShell 7+.
 #>
 param(
     [switch]$SkipDownload,
@@ -37,16 +38,33 @@ Copy-Item -Recurse -Force (Join-Path $Backend "dist\JNP-ItemNumbering\*") $Stage
 Copy-Item -Recurse -Force (Join-Path $Frontend "dist") (Join-Path $Stage "ui")
 Copy-Item -Recurse -Force (Join-Path $Root "runtime") (Join-Path $Stage "runtime")
 Copy-Item -Recurse -Force (Join-Path $Root "models") (Join-Path $Stage "models")
-New-Item -ItemType Directory -Force -Path (Join-Path $Stage "data\images\orig"), (Join-Path $Stage "data\images\thumbs"), (Join-Path $Stage "data\backups"), (Join-Path $Stage "data\logs") | Out-Null
-if (Test-Path (Join-Path $Root "data\items.db")) {
-    Copy-Item -Force (Join-Path $Root "data\items.db") (Join-Path $Stage "data\items.db")
+
+$StageData = Join-Path $Stage "data"
+New-Item -ItemType Directory -Force -Path `
+    (Join-Path $StageData "images\orig"), `
+    (Join-Path $StageData "images\thumbs"), `
+    (Join-Path $StageData "backups"), `
+    (Join-Path $StageData "logs") | Out-Null
+
+$LocalDb = Join-Path $Root "data\items.db"
+if (Test-Path $LocalDb) {
+    Copy-Item -Force $LocalDb (Join-Path $StageData "items.db")
+} else {
+    Set-Content -Path (Join-Path $StageData "README.txt") -Value "User data directory (items.db, images, backups, logs). Preserved across app upgrades." -Encoding UTF8
 }
-Copy-Item -Force (Join-Path $Root "docs\JNP_Master_Item_Classification_and_Part_Numbering_System.md") $Stage
+
+# Internal SOP manual is gitignored; include only when present locally
+$SopPath = Join-Path $Root "docs\JNP_Master_Item_Classification_and_Part_Numbering_System.md"
+if (Test-Path $SopPath) {
+    Copy-Item -Force $SopPath $Stage
+}
 
 if (-not $SkipInstaller) {
-    Write-Host "`n[4/4] Compiling Inno Setup Setup.exe (DiskSpanning=yes)..." -ForegroundColor Cyan
-    $Iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue)?.Source
-    if (-not $Iscc) {
+    Write-Host "`n[4/4] Compiling Inno Setup Setup.exe (DiskSpanning=yes, 1.9 GB slices)..." -ForegroundColor Cyan
+    $IsccCmd = Get-Command iscc.exe -ErrorAction SilentlyContinue
+    if ($IsccCmd) {
+        $Iscc = $IsccCmd.Source
+    } else {
         $Iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
     }
     if (-not (Test-Path $Iscc)) {

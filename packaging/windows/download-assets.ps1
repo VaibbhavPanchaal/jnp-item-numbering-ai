@@ -8,6 +8,7 @@ param(
     [switch]$FullMmproj  # Use FP16 mmproj (~836 MB) instead of default Q8_0 (~454 MB)
 )
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
 
 $Root = Resolve-Path "$PSScriptRoot\..\.."
 $RuntimeDir = Join-Path $Root "runtime"
@@ -21,8 +22,20 @@ function Get-FileIfMissing([string]$Url, [string]$OutPath) {
     }
     Write-Host "Downloading: $Url -> $OutPath" -ForegroundColor Cyan
     New-Item -ItemType Directory -Force -Path (Split-Path $OutPath) | Out-Null
-    Invoke-WebRequest -Uri $Url -OutFile "$OutPath.part" -UseBasicParsing
-    Move-Item -Force "$OutPath.part" $OutPath
+    $PartPath = "$OutPath.part"
+    if (Test-Path $PartPath) { Remove-Item -Force $PartPath }
+
+    $CurlCmd = Get-Command curl.exe -ErrorAction SilentlyContinue
+    if ($CurlCmd) {
+        & $CurlCmd.Source -L --fail --retry 3 --retry-delay 5 -sS -o $PartPath $Url
+        if ($LASTEXITCODE -ne 0) {
+            if (Test-Path $PartPath) { Remove-Item -Force $PartPath }
+            throw "curl download failed ($LASTEXITCODE): $Url"
+        }
+    } else {
+        Invoke-WebRequest -Uri $Url -OutFile $PartPath -UseBasicParsing
+    }
+    Move-Item -Force $PartPath $OutPath
 }
 
 # 1. llama.cpp Windows x64 CPU AVX2 release (fetch latest tagged Windows CPU zip via GitHub API)
@@ -44,10 +57,18 @@ if (-not (Test-Path $LlamaExe)) {
     Write-Host "Installed llama-server.exe + DLLs to $RuntimeDir" -ForegroundColor Green
 }
 
-# 2. Qwen3-VL-4B-Instruct GGUF (Q4_K_M ~2.5 GB + mmproj Q8_0 ~454 MB / FP16 ~836 MB)
-$MmprojFile = if ($FullMmproj) { "mmproj-Qwen3VL-4B-Instruct-F16.gguf" } else { "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf" }
+# 2. Qwen3-VL-4B-Instruct GGUF (Q4_K_M ~2.5 GB + mmproj Q8_0 fallback to F16)
 Get-FileIfMissing "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/main/Qwen3VL-4B-Instruct-Q4_K_M.gguf" (Join-Path $ModelsDir "Qwen3VL-4B-Instruct-Q4_K_M.gguf")
-Get-FileIfMissing "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/main/$MmprojFile" (Join-Path $ModelsDir $MmprojFile)
+if ($FullMmproj) {
+    Get-FileIfMissing "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/main/mmproj-Qwen3VL-4B-Instruct-F16.gguf" (Join-Path $ModelsDir "mmproj-Qwen3VL-4B-Instruct-F16.gguf")
+} else {
+    try {
+        Get-FileIfMissing "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/main/mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf" (Join-Path $ModelsDir "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf")
+    } catch {
+        Write-Host "Q8_0 mmproj unavailable, falling back to F16 mmproj..." -ForegroundColor Yellow
+        Get-FileIfMissing "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/main/mmproj-Qwen3VL-4B-Instruct-F16.gguf" (Join-Path $ModelsDir "mmproj-Qwen3VL-4B-Instruct-F16.gguf")
+    }
+}
 
 # 3. nomic-embed-text-v1.5 ONNX INT8 (~137 MB) + tokenizer.json
 $NomicDir = Join-Path $ModelsDir "nomic-embed-text-v1.5"
