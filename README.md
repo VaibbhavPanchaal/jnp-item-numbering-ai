@@ -17,6 +17,8 @@
 
 ## Easy Installation (No Technical Skills Needed)
 
+> **Full step-by-step guide with direct download links, SHA-256 checksums, updates, uninstall & troubleshooting:** Read **[INSTALL.md](./INSTALL.md)**.
+
 Normal office users do **not** need Python, coding tools, Ollama, an account, or internet after installing.
 
 ### Step 1: Download the Installer
