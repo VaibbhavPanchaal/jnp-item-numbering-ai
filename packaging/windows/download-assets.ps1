@@ -38,17 +38,33 @@ function Get-FileIfMissing([string]$Url, [string]$OutPath) {
     Move-Item -Force $PartPath $OutPath
 }
 
-# 1. llama.cpp Windows x64 CPU AVX2 release (fetch latest tagged Windows CPU zip via GitHub API)
+# 1. llama.cpp Windows x64 CPU AVX2 release (scan recent releases; fallback to verified tag b13759)
 $LlamaExe = Join-Path $RuntimeDir "llama-server.exe"
 if (-not (Test-Path $LlamaExe)) {
-    Write-Host "Querying latest llama.cpp Windows CPU release..." -ForegroundColor Cyan
-    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest" -Headers @{ "User-Agent" = "jnp-builder" }
-    $asset = $release.assets | Where-Object { $_.name -match "win-cpu-x64\.zip$" } | Select-Object -First 1
-    if (-not $asset) {
-        throw "Could not find win-cpu-x64.zip asset in latest llama.cpp release."
+    Write-Host "Querying recent llama.cpp Windows CPU releases..." -ForegroundColor Cyan
+    $asset = $null
+    try {
+        $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=15" -Headers @{ "User-Agent" = "jnp-builder" }
+        foreach ($rel in $releases) {
+            $match = $rel.assets | Where-Object { $_.name -match "win-cpu-x64\.zip$" } | Select-Object -First 1
+            if ($match) {
+                $asset = $match
+                Write-Host "Selected llama.cpp release $($rel.tag_name): $($asset.name)" -ForegroundColor Green
+                break
+            }
+        }
+    } catch {
+        Write-Host "GitHub API lookup failed ($_); using verified fallback tag b13759." -ForegroundColor Yellow
     }
-    $zipPath = Join-Path $env:TEMP $asset.name
-    Get-FileIfMissing $asset.browser_download_url $zipPath
+
+    if ($asset) {
+        $zipPath = Join-Path $env:TEMP $asset.name
+        Get-FileIfMissing $asset.browser_download_url $zipPath
+    } else {
+        $zipPath = Join-Path $env:TEMP "llama-b13759-bin-win-cpu-x64.zip"
+        Get-FileIfMissing "https://github.com/ggml-org/llama.cpp/releases/download/b13759/llama-b13759-bin-win-cpu-x64.zip" $zipPath
+    }
+
     $extractDir = Join-Path $env:TEMP "llama-extract"
     if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }
     Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
