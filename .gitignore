@@ -1,0 +1,41 @@
+# Runtime data, AI weights & binaries (anchored to repo root so backend/app/models/ stays tracked!)
+/data/
+/models/
+/runtime/
+*.db
+*.db-wal
+*.db-shm
+*.gguf
+*.onnx
+*.zip
+
+# Internal SOP, ERP exports & private local context (keep local only)
+/docs/JNP_Master_Item_Classification_and_Part_Numbering_System.md
+*.xls
+*.xlsx
+*.csv
+/.antigravity/
+
+# Windows installer staging & binaries
+/build-stage/
+/dist-installer/
+*.bin
+*.exe
+
+# Python / uv
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+/backend/dist/
+/backend/build/
+*.egg-info/
+
+# Frontend
+/frontend/node_modules/
+/frontend/dist/
+
+# Env & OS
+.env
+.DS_Store
+Thumbs.db

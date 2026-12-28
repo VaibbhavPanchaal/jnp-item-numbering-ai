@@ -1,0 +1,325 @@
+"""Official JNP Megastructures Master Item Classification & Part Numbering System v1.0.
+
+CRITICAL SOP RULE (§4 & §18):
+Group codes are NEVER independent. Every validation MUST check the composite key
+`(master_code, group_code)` against `OFFICIAL_SUB_CATEGORIES`.
+"""
+from __future__ import annotations
+
+# 13 Official Master Categories (Manual §6 & §24)
+# (code, name, color_hex, has_subcategories)
+OFFICIAL_MASTERS: list[tuple[str, str, str, int]] = [
+    ("AS", "ASSET", "#0071E3", 1),
+    ("CH", "CHEMICAL", "#AF52DE", 0),  # Not defined in current JNP master data -> Escalate
+    ("EL", "ELECTRICAL", "#FF9F0A", 1),
+    ("EQ", "EQUIPMENT", "#FF453A", 1),
+    ("FC", "FUEL", "#FF6B2C", 1),
+    ("LB", "LAB", "#30D158", 1),
+    ("MN", "MAINTENANCE", "#64D2FF", 1),
+    ("MT", "MATERIAL", "#0A84FF", 1),
+    ("ME", "MECHANICAL", "#5E5CE6", 1),
+    ("SF", "SAFETY", "#FFD60A", 1),
+    ("SP", "SPARE", "#BF5AF2", 1),
+    ("TL", "TOOL", "#32ADE6", 1),
+    ("VH", "VEHICLE", "#248A3D", 1),
+]
+
+# 50 Official Dependent Sub-Categories (Manual §6 & §24)
+# (master_code, group_code, name)
+OFFICIAL_SUB_CATEGORIES: list[tuple[str, str, str]] = [
+    # AS — ASSET (4)
+    ("AS", "AP", "APPLIANCE"),
+    ("AS", "FN", "FURNITURE"),
+    ("AS", "IT", "IT EQUIPMENT"),
+    ("AS", "OF", "OFFICE & CONTAINER"),
+    # CH — CHEMICAL (0 defined — escalate per Rule 15)
+    # EL — ELECTRICAL (1)
+    ("EL", "CB", "CABLE"),
+    # EQ — EQUIPMENT (13)
+    ("EQ", "AR", "AGRO"),
+    ("EQ", "BL", "BACK LOADER"),
+    ("EQ", "CE", "CONSTRUCTION EQ"),
+    ("EQ", "EX", "EXCAVATOR"),
+    ("EQ", "GN", "GENERATOR"),
+    ("EQ", "HD", "HYDRA"),
+    ("EQ", "HY", "HYVA"),
+    ("EQ", "PL", "PLANT EQ"),
+    ("EQ", "PU", "PUMP"),
+    ("EQ", "RR", "ROAD ROLLER"),
+    ("EQ", "TN", "TANKER"),
+    ("EQ", "TM", "TRANSIT MIXER"),
+    ("EQ", "WT", "WATER TANKER"),
+    # FC — FUEL (2)
+    ("FC", "GS", "GAS"),
+    ("FC", "LF", "LIQUID FUEL"),
+    # LB — LAB (2)
+    ("LB", "TM", "TESTING MACHINE"),
+    ("LB", "MS", "MEASURING & SAMPLING"),
+    # MN — MAINTENANCE (3)
+    ("MN", "LU", "LUBRICANT"),
+    ("MN", "LB", "LABOUR & CHARGES"),
+    ("MN", "SV", "SERVICE & AMC"),
+    # MT — MATERIAL (10)
+    ("MT", "AD", "ADHESIVE & SEALANT"),
+    ("MT", "AG", "AGGREGATE"),
+    ("MT", "BT", "BITUMIN"),
+    ("MT", "BK", "BRICKS & BLOCKS"),
+    ("MT", "CM", "CEMENT"),
+    ("MT", "PI", "PIPE"),
+    ("MT", "PR", "PRECAST"),
+    ("MT", "RM", "READY MIX & CONCRETE"),
+    ("MT", "SA", "SAND"),
+    ("MT", "ST", "STEEL"),
+    # ME — MECHANICAL (2)
+    ("ME", "HW", "HARDWARE"),
+    ("ME", "FS", "FASTENER"),
+    # SF — SAFETY (4)
+    ("SF", "BC", "BARRICADING"),
+    ("SF", "PE", "PPE"),
+    ("SF", "FF", "FIRE FIGHTING"),
+    ("SF", "SG", "SIGNAGE"),
+    # SP — SPARE (1)
+    ("SP", "HY", "HYDRAULIC"),
+    # TL — TOOL (3)
+    ("TL", "HT", "HAND TOOL"),
+    ("TL", "PT", "POWER TOOL"),
+    ("TL", "WT", "WELDING TOOL"),
+    # VH — VEHICLE (5)
+    ("VH", "LM", "LIGHT MOTOR VEHICLE"),
+    ("VH", "PK", "PICKUP TRUCK"),
+    ("VH", "ST", "SMALL TRUCK"),
+    ("VH", "TC", "TRACTOR"),
+    ("VH", "TL", "TRAILER"),
+]
+
+OFFICIAL_MASTER_MAP: dict[str, tuple[str, str, int]] = {
+    code: (name, color, has_sub) for code, name, color, has_sub in OFFICIAL_MASTERS
+}
+OFFICIAL_PAIR_MAP: dict[tuple[str, str], str] = {
+    (mt, gr): name for mt, gr, name in OFFICIAL_SUB_CATEGORIES
+}
+
+# Verified non-manual 4-char prefixes spotted in item_list619.xls -> closest Official Manual v1.0 pair
+# Used ONLY as 1-click auto-suggestions in Escalation / Backfill Queue (never registered as new groups!)
+NONMANUAL_GROUP_SUGGESTIONS: list[tuple[str, str, str, str]] = [
+    ("MTPC", "MT", "AD", "Paint & Coating -> closest Material Adhesive/Sealant (verify vs SOP)"),
+    ("MTCO", "ME", "HW", "Consumables -> closest Mechanical Hardware (verify vs SOP)"),
+    ("MTOS", "AS", "OF", "Office Supplies -> closest Asset Office & Container (verify vs SOP)"),
+    ("MTAM", "MT", "AD", "Admixture -> closest Material Adhesive & Sealant (CH undefined in v1.0)"),
+    ("MTHW", "ME", "HW", "Legacy MTHW -> official Mechanical Hardware (ME-HW)"),
+    ("MTLB", "MN", "LU", "Legacy MTLB -> official Maintenance Lubricant (MN-LU)"),
+    ("MEMI", "ME", "HW", "Machinery Item -> closest Mechanical Hardware (verify vs EQ/SP)"),
+    ("ELEA", "EL", "CB", "Electrical Accessories -> closest Electrical Cable/EL-CB (v1.0 only defines CB under EL)"),
+    ("ELEC", "EL", "CB", "Electronics -> closest Electrical EL-CB (verify vs AS-IT)"),
+    ("ELEE", "EL", "CB", "Electrical Equipment -> closest Electrical EL-CB (verify vs EQ-CE)"),
+    ("FULF", "FC", "LF", "Legacy FU prefix -> official Fuel Liquid Fuel (FC-LF)"),
+    ("FUGS", "FC", "GS", "Legacy FU prefix -> official Fuel Gas (FC-GS)"),
+    ("EQBP", "EQ", "PU", "Boring/Water Pump -> official Equipment Pump (EQ-PU)"),
+    ("EQVE", "VH", "LM", "Legacy EQVE -> closest Vehicle LMV (VH-LM)"),
+    ("EQWB", "EQ", "PL", "Weighbridge -> closest Equipment Plant Eq (EQ-PL)"),
+    ("EQFL", "SP", "HY", "Filter -> closest Spare Hydraulic (SP-HY) / verify"),
+    ("EQTY", "EQ", "CE", "Tyre -> closest Equipment CE (verify vs VH)"),
+    ("EQRA", "SP", "HY", "Radiator -> closest Spare Hydraulic (SP-HY) / verify"),
+]
+
+NONMANUAL_SUGGESTION_MAP: dict[str, tuple[str, str, str]] = {
+    pfx: (mt, gr, reason) for pfx, mt, gr, reason in NONMANUAL_GROUP_SUGGESTIONS
+}
+
+# Seeded Type Codes (Manual §9 official examples + high-frequency verified ERP items)
+# (master_code, group_code, type_code, type_name, synonyms_list)
+SEED_TYPE_CODES: list[tuple[str, str, str, str, list[str]]] = [
+    ("MT", "CM", "OP", "OPC", ["ORDINARY PORTLAND CEMENT", "OPC CEMENT"]),
+    ("MT", "CM", "PP", "PPC", ["POZZOLANA PORTLAND CEMENT", "PPC CEMENT"]),
+    ("MT", "CM", "WC", "WHITE CEMENT", ["BIRLA WHITE"]),
+    ("MT", "ST", "TM", "TMT", ["TMT BAR", "REBAR", "SARIYA"]),
+    ("MT", "ST", "PL", "PLATE", ["MS PLATE", "STEEL PLATE", "PATRA"]),
+    ("MT", "ST", "AN", "ANGLE", ["MS ANGLE", "L ANGLE"]),
+    ("MT", "ST", "CH", "CHANNEL", ["MS CHANNEL", "ISMC"]),
+    ("MT", "ST", "SP", "SCAFFOLDING PLATE", ["SHUTERING PLATE", "SHUTTERING PLATE"]),
+    ("MT", "ST", "BR", "BINDING WIRE", ["MS WIRE"]),
+    ("MT", "PI", "GI", "GI PIPE", ["GALVANIZED IRON PIPE"]),
+    ("MT", "PI", "DI", "DI PIPE", ["DUCTILE IRON PIPE"]),
+    ("MT", "PI", "UP", "UPVC PIPE", ["UPVC"]),
+    ("MT", "PI", "CP", "CPVC PIPE", ["CPVC"]),
+    ("MT", "PI", "HD", "HDPE PIPE", ["HDPE"]),
+    ("MT", "PI", "PV", "PVC PIPE", ["PVC"]),
+    ("MT", "PI", "EL", "ELBOW", ["BEND"]),
+    ("MT", "PI", "TE", "TEE", ["PIPE TEE"]),
+    ("MT", "PI", "BV", "BALL VALVE", ["VALVE"]),
+    ("MT", "PI", "RR", "RUBBER RING", ["RING", "GASKET"]),
+    ("MT", "PI", "NP", "NIPPLE", ["PIPE NIPPLE"]),
+    ("MT", "PI", "CO", "COLLAR", ["COUPLER", "COLER", "COLLER"]),
+    ("MT", "PI", "SP", "SWR PIPE", ["SWR"]),
+    ("MT", "PI", "MA", "MALE THREADED ADAPTER", ["MTA"]),
+    ("MT", "PI", "FA", "FEMALE THREADED ADAPTER", ["FTA"]),
+    ("MT", "AG", "AG", "AGGREGATE", ["KAPCHI", "GRIT", "METAL"]),
+    ("MT", "AG", "GS", "GSB", ["GRANULAR SUB BASE"]),
+    ("MT", "SA", "SA", "SAND", ["RETI", "RIVER SAND", "M SAND"]),
+    ("MT", "BK", "BR", "BRICK", ["RED BRICK", "FLY ASH BRICK"]),
+    ("MT", "BK", "BL", "BLOCK", ["AAC BLOCK", "CONCRETE BLOCK"]),
+    ("MT", "BK", "KS", "KERB STONE", ["KERB"]),
+    ("MT", "BT", "BC", "BITUMINOUS CONCRETE", ["BITUMEN"]),
+    ("MT", "RM", "RM", "READY MIX CONCRETE", ["RMC"]),
+    ("MT", "PR", "PR", "PRECAST RING", ["MANHOLE RING", "RCC RING"]),
+    ("MT", "PR", "UD", "U DRAIN", ["PRECAST DRAIN"]),
+    ("MT", "PR", "SG", "SLUICE GATE", ["GATE"]),
+    ("MT", "AD", "AD", "ADHESIVE", ["FEVIKWIK", "EPOXY", "SEALANT"]),
+    ("MT", "AD", "PT", "PAINT", ["PRIMER", "ENAMEL", "COATING", "THINNER"]),
+    ("EQ", "EX", "KO", "KOMATSU", ["PC210", "PC200", "EXCAVATOR"]),
+    ("EQ", "EX", "TH", "TATA HITACHI", ["EX210", "HITACHI", "ZAXIS"]),
+    ("EQ", "BL", "JC", "JCB", ["3DX", "4DX", "BACKHOE LOADER"]),
+    ("EQ", "GN", "GN", "GENERATOR", ["DG SET", "GENSET"]),
+    ("EQ", "PU", "SP", "SUBMERSIBLE PUMP", ["WATER PUMP", "DEWATERING"]),
+    ("EQ", "HD", "CR", "CRANE HYDRA", ["HYDRA", "FRANNA"]),
+    ("EQ", "HY", "AL", "ASHOK LEYLAND", ["TIPPER", "HYVA"]),
+    ("FC", "LF", "DI", "DIESEL", ["HSD"]),
+    ("FC", "LF", "PE", "PETROL", ["MS FUEL"]),
+    ("FC", "GS", "LP", "LPG GAS", ["GAS CYLINDER"]),
+    ("MN", "LU", "EO", "ENGINE OIL", ["LUBE OIL", "15W40"]),
+    ("MN", "LU", "HO", "HYDRAULIC OIL", ["HYD OIL"]),
+    ("MN", "LU", "GR", "GREASE", ["LITHIUM GREASE"]),
+    ("MN", "LU", "CO", "COOLANT", ["COOLENT", "COMPRESSOR OIL"]),
+    ("ME", "HW", "LW", "LIFTING WIRE ROPE SLING", ["SLING", "SILING", "SILLING"]),
+    ("ME", "HW", "LB", "LIFTING BELT", ["WEBBING SLING"]),
+    ("ME", "HW", "TR", "TIE ROD", ["SHUTTERING ROD"]),
+    ("ME", "HW", "TW", "TROLLEY WHEEL", ["TROLLY WHEEL"]),
+    ("ME", "FS", "NB", "NUT AND BOLT", ["HEX BOLT", "NUT BOLT"]),
+    ("ME", "FS", "WS", "WASHER", ["WASER", "WAISER"]),
+    ("EL", "CB", "CW", "CABLE WIRE", ["CAT 6", "COPPER WIRE", "ARMOURED CABLE"]),
+    ("SF", "PE", "HL", "HELMET", ["SAFETY HELMET"]),
+    ("SF", "PE", "SH", "SHOES", ["SAFETY SHOES"]),
+    ("SF", "PE", "GL", "GLOVES", ["HAND GLOVES"]),
+    ("SF", "PE", "JK", "JACKET", ["REFLECTIVE JACKET", "VEST"]),
+    ("SF", "BC", "RB", "RAZOR BARBED WIRE", ["BARRICADE", "CAUTION TAPE"]),
+    ("SF", "FF", "EX", "FIRE EXTINGUISHER", ["EXTINGUISER", "ABC"]),
+    ("SF", "SG", "SB", "SIGN BOARD", ["CAUTION BOARD", "SIGNAGE"]),
+    ("TL", "HT", "SP", "SPANNER", ["PANNA", "WRENCH"]),
+    ("TL", "HT", "GM", "GHAMELA", ["TAGARA", "MORTAR PAN"]),
+    ("TL", "HT", "HM", "HAMMER", ["SLEDGE HAMMER"]),
+    ("TL", "PT", "MC", "CUTTING WHEEL", ["BLADE", "GRINDER"]),
+    ("TL", "WT", "EL", "WELDING ELECTRODE", ["WELDING ROD"]),
+    ("AS", "IT", "MO", "MOUSE", ["OPTICAL MOUSE"]),
+    ("AS", "IT", "LP", "LAPTOP", ["NOTEBOOK"]),
+    ("AS", "IT", "PR", "PRINTER", ["LASER PRINTER"]),
+    ("AS", "AP", "AC", "AIR CONDITIONER", ["AC"]),
+    ("AS", "FN", "CH", "CHAIR", ["OFFICE CHAIR"]),
+    ("AS", "OF", "PC", "PORTABLE CONTAINER", ["SITE OFFICE"]),
+    ("LB", "MS", "SC", "SLUMP CONE", ["CUBE MOULD"]),
+]
+
+# Rule-based ERP Item Group -> Official Manual v1.0 (master, group, needs_review_note)
+ERP_GROUP_TO_OFFICIAL: dict[str, tuple[str, str, str]] = {
+    "CEMENT": ("MT", "CM", ""),
+    "STEEL": ("MT", "ST", ""),
+    "MS ANGLE": ("MT", "ST", ""),
+    "STEEL SHEETS": ("MT", "ST", ""),
+    "STEEL PIPE": ("MT", "PI", ""),
+    "PIPE": ("MT", "PI", ""),
+    "PVC ITEM": ("MT", "PI", ""),
+    "RCC PIPE": ("MT", "PR", ""),
+    "RCC PRECAST": ("MT", "PR", ""),
+    "AGGREGATE": ("MT", "AG", ""),
+    "SAND": ("MT", "SA", ""),
+    "BRICKS & BLOCKS": ("MT", "BK", ""),
+    "BITUMEN": ("MT", "BT", ""),
+    "RMC ITEM": ("MT", "RM", ""),
+    "READY MIX AND CONCRETE": ("MT", "RM", ""),
+    "ADHESIVE & SEALANT": ("MT", "AD", ""),
+    "ADMIXTURE": ("MT", "AD", "CH undefined in Manual v1.0 — verify MT-AD"),
+    "PAINT & COATING": ("MT", "AD", "Non-manual MTPC — closest official MT-AD"),
+    "SHUTTERING MATERIALS": ("MT", "ST", "Verify MT-ST vs ME-HW"),
+    "HARDWARE": ("ME", "HW", ""),
+    "FASTENER": ("ME", "FS", ""),
+    "MECHANICAL": ("ME", "HW", ""),
+    "MACHINERY ITEM": ("ME", "HW", "Non-manual MEMI — verify ME-HW vs SP-HY"),
+    "SPARE & PARTS": ("SP", "HY", "Verify SP-HY vs ME-HW"),
+    "FILTER": ("SP", "HY", "Verify SP-HY for equipment filter"),
+    "RADIATOR": ("SP", "HY", "Verify SP-HY for equipment radiator"),
+    "HYDRAULIC": ("SP", "HY", ""),
+    "CABLE": ("EL", "CB", ""),
+    "ELECTRICAL ACCESSORIES": ("EL", "CB", "Non-manual ELEA — EL only defines CB in v1.0"),
+    "ELECTRONICS": ("EL", "CB", "Non-manual ELEC — verify EL-CB vs AS-IT"),
+    "ELECTRICAL EQUIPMENT": ("EL", "CB", "Non-manual ELEE — verify EL-CB vs EQ-CE"),
+    "TOOL": ("TL", "HT", "Verify HT vs PT vs WT"),
+    "HAND TOOL": ("TL", "HT", ""),
+    "POWER TOOL": ("TL", "PT", ""),
+    "WELDING TOOL": ("TL", "WT", ""),
+    "SAFETY": ("SF", "PE", "Verify PE vs BC vs FF vs SG"),
+    "BARRICADING": ("SF", "BC", ""),
+    "FIRE FIGHTING": ("SF", "FF", ""),
+    "IT EQUIPMENT": ("AS", "IT", ""),
+    "APPLIANCES": ("AS", "AP", ""),
+    "FURNITURE": ("AS", "FN", ""),
+    "CONTAINER": ("AS", "OF", ""),
+    "OFFICE SUPPLIES": ("AS", "OF", "Non-manual MTOS — closest official AS-OF"),
+    "OIL & LUBRICANTS": ("MN", "LU", ""),
+    "LUBRICANT": ("MN", "LU", ""),
+    "LIQUID FUEL": ("FC", "LF", ""),
+    "FUEL": ("FC", "LF", ""),
+    "GAS": ("FC", "GS", ""),
+    "LABORATORY ITEMS": ("LB", "MS", "Verify LB-MS vs LB-TM"),
+    "WATER PUMP": ("EQ", "PU", ""),
+    "PUMP": ("EQ", "PU", ""),
+    "GENERATOR": ("EQ", "GN", ""),
+    "HYDRA": ("EQ", "HD", ""),
+    "HYVA": ("EQ", "HY", ""),
+    "CONSTRUCTION EQUIPMENT": ("EQ", "CE", ""),
+    "EQUIPMENT": ("EQ", "CE", "Verify specific EQ sub-group"),
+    "EXCAVATOR": ("EQ", "EX", ""),
+    "BACK LOADER": ("EQ", "BL", ""),
+    "ROAD ROLLER": ("EQ", "RR", ""),
+    "TRANSIT MIXER": ("EQ", "TM", ""),
+    "TANKER": ("EQ", "TN", ""),
+    "WATER TANKER": ("EQ", "WT", ""),
+    "VEHICLE & MACHINARY": ("VH", "LM", "Verify VH sub-group vs EQ"),
+    "GENERAL ITEMS": ("ME", "HW", "Generic ERP group — verify exact Manual v1.0 group"),
+    "CONSUMABLES": ("ME", "HW", "Non-manual MTCO — verify exact Manual v1.0 group"),
+    "OTHER": ("ME", "HW", "Unclassified ERP group — review before commit"),
+}
+
+# Seeded JNP domain typos + Hindi/Gujarati site terms (bidirectional expansion)
+SYNONYM_GROUPS: list[tuple[str, list[str]]] = [
+    ("SLING", ["SILING", "SILLING", "WIRE ROPE SLING"]),
+    ("TAGARA", ["GHAMELA", "MORTAR PAN"]),
+    ("SPANNER", ["PANNA", "WRENCH"]),
+    ("TOOTH", ["DATTA", "BUCKET TOOTH"]),
+    ("SHEET", ["PATRA"]),
+    ("BORING", ["BOARING"]),
+    ("BRAKE", ["BREAK"]),
+    ("CONTACTOR", ["CONTECTOR"]),
+    ("SOCKET", ["SHOCKET"]),
+    ("SHUTTERING", ["SHUTERING"]),
+    ("TROLLEY", ["TROLLY"]),
+    ("RISER", ["RAISER", "RIZER"]),
+    ("MEASUREMENT", ["MESSURMENT"]),
+    ("EXTINGUISHER", ["EXTINGUISER"]),
+    ("COOLANT", ["COOLENT"]),
+    ("THINNER", ["THINER"]),
+    ("TYRE", ["TYER", "TIRE"]),
+    ("FABRICS", ["FEBRICS"]),
+    ("CHANNEL", ["CHENNEL", "CHANEL"]),
+    ("COLLAR", ["COLER", "COLLER", "COLLOR"]),
+    ("WASHER", ["WAISER", "WASER"]),
+    ("SAFETY", ["SAFTY"]),
+    ("VIBRATOR", ["VIBRATORE"]),
+    ("DOCKET", ["DOKET"]),
+    ("REBAR", ["TMT", "SARIYA"]),
+    ("AGGREGATE", ["KAPCHI", "GRIT"]),
+    ("SAND", ["RETI"]),
+    ("ADAPTER", ["ADAPTOR"]),
+    ("VALVE", ["VOLVE"]),
+    ("ALUMINIUM", ["ALUMINUM"]),
+    ("BITUMEN", ["BITUMIN"]),
+]
+
+# Brand/supplier tokens deprioritized during Rule 06 anti-duplicate check
+BRAND_NOISE_TOKENS: frozenset[str] = frozenset({
+    "ASTRAL", "SUPREME", "FINOLEX", "PRINCE", "ASHIRVAD", "ASIAN", "PAINTS",
+    "BERGER", "NEROLAC", "ULTRATECH", "AMBUJA", "ACC", "JK", "BIRLA", "SHREE",
+    "DALMIA", "TATA", "JINDAL", "SAIL", "JSW", "APL", "APOLLO", "BOSCH", "HILTI",
+    "MAKITA", "DEWALT", "HAVELLS", "ANCHOR", "LEGRAND", "SCHNEIDER", "SIEMENS",
+    "L&T", "LT", "CROMPTON", "KIRLOSKAR", "CASTROL", "VALVOLINE", "SERVOTECH",
+    "SHELL", "MOBIL", "HPCL", "BPCL", "IOCL", "PIDILITE", "FEVICOL", "SIKA",
+    "FOSROC", "DR", "FIXIT", "CHRYSO", "KARAM", "3M", "HONEYWELL", "GENUINE",
+})
