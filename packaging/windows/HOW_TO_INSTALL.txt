@@ -1,0 +1,32 @@
+HOW TO INSTALL JNP AI ITEM NUMBERING (WINDOWS 10 / 11)
+========================================================
+
+You do NOT need internet, Python, or special technical skills.
+
+STEP 1: Keep all files together
+  Make sure "JNP-ItemNumbering-Setup.exe" and ALL "Setup-*.bin"
+  files are inside the SAME folder (for example, Downloads).
+  Do NOT move, rename, or delete any .bin file.
+
+STEP 2: Start installation
+  1. Double-click "JNP-ItemNumbering-Setup.exe".
+  2. If Windows shows a blue box saying "Windows protected your PC":
+       - Click "More info"
+       - Click "Run anyway"
+  3. Click Next -> Next -> Install -> Finish.
+
+STEP 3: Open the app
+  1. Double-click "JNP AI Item Numbering" on your Desktop.
+  2. Click the "Sync" tab, type your name under "Operator Name",
+     and click "Save Path & Operator".
+  3. Click the "Help" tab anytime for step-by-step guides.
+
+UPDATING LATER:
+  Simply run the new Setup.exe. Your saved items, photos, and backups
+  are kept safe and are NEVER deleted.
+
+MINIMUM PC REQUIREMENTS:
+  - Windows 10 or Windows 11 (64-bit)
+  - 8 GB RAM minimum (16 GB+ recommended)
+  - 12 GB free SSD space
+  - No graphics card required

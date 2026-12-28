@@ -53,7 +53,8 @@ if (-not $SkipInstaller) {
         throw "Inno Setup 6 (ISCC.exe) not found. Install Inno Setup 6 or run with -SkipInstaller."
     }
     & $Iscc "$PSScriptRoot\installer.iss"
-    Write-Host "`nInstaller ready in: $Root\dist-installer\" -ForegroundColor Green
+    Copy-Item -Force "$PSScriptRoot\HOW_TO_INSTALL.txt" (Join-Path $Root "dist-installer\HOW_TO_INSTALL.txt")
+    Write-Host "`nInstaller ready in: $Root\dist-installer\ (share ALL files together!)" -ForegroundColor Green
 } else {
     Write-Host "`nPortable app ready in: $Stage" -ForegroundColor Green
 }

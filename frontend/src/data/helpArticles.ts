@@ -45,12 +45,24 @@ export const HELP_ARTICLES: HelpArticle[] = [
     keywords: ['install', 'launch', 'operator', 'theme', 'dark', 'light', 'vlm', 'warming', 'quit', 'close'],
     sections: [
       {
-        heading: 'First-time setup',
+        heading: 'How to install on Windows (3 easy steps)',
         steps: [
-          'Double-click JNP-ItemNumbering-Setup.exe (keep all Setup-*.bin files in the same folder) and complete the wizard.',
-          'Open JNP AI Item Numbering from the Desktop shortcut. Only one instance runs at a time; launching again focuses the existing window.',
-          'Go to Sync, enter your Operator Name (used to stamp audit logs), and click Save Path & Operator.',
-          'Use the theme button in the top-right header to cycle between System, Light, and Dark mode.',
+          'Put JNP-ItemNumbering-Setup.exe and ALL Setup-*.bin files together inside ONE folder (like Downloads). Do not separate or rename them.',
+          'Double-click JNP-ItemNumbering-Setup.exe. If Windows shows a blue box saying "Windows protected your PC", click More info -> Run anyway.',
+          'Click Next -> Next -> Install -> Finish. Double-click the new Desktop icon to start using the app!',
+        ],
+        callout: {
+          kind: 'note',
+          title: 'Updating to a newer version is safe',
+          body: 'Running a newer Setup.exe updates only the app program. Your saved items, photos, settings, and backups inside data\\ are never deleted or overwritten.',
+        },
+      },
+      {
+        heading: 'First-time setup inside the app',
+        steps: [
+          'Only one copy of the app runs at a time; double-clicking the icon again simply reopens the existing window.',
+          'Click the Sync tab, type your name under Operator Name, and click Save Path & Operator so your edits are tracked.',
+          'Use the theme button in the top-right corner to switch between System, Light, and Dark mode.',
         ],
         callout: {
           kind: 'tip',
