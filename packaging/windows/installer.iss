@@ -4,7 +4,7 @@
 ; IMPORTANT: data\ is marked onlyifdoesntexist + uninsneveruninstall so upgrades preserve DB & photos.
 
 #define MyAppName "JNP AI Item Numbering"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.1"
 #define MyAppPublisher "JNP Megastructures Limited"
 #define MyAppExeName "JNP-ItemNumbering.exe"
 #define StageDir "..\..\build-stage\JNP-ItemNumbering"

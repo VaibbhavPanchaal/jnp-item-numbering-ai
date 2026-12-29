@@ -11,7 +11,9 @@ Features:
 from __future__ import annotations
 
 import atexit
+import io
 import json
+import logging
 import os
 import shutil
 import signal
@@ -20,6 +22,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import webbrowser
 from pathlib import Path
 
@@ -239,71 +242,131 @@ class LlamaProcessManager:
         return self.start()
 
 
+def ensure_std_streams(log_path: Path | None = None) -> None:
+    """Guard against sys.stdout/sys.stderr being None in PyInstaller console=False builds.
+
+    Without this, uvicorn's DefaultFormatter calls sys.stderr.isatty() and crashes.
+    """
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    stream = None
+    if log_path is not None:
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            stream = log_path.open("a", encoding="utf-8", buffering=1)
+        except OSError:
+            stream = None
+    if stream is None:
+        stream = io.StringIO()
+    if sys.stdout is None:
+        sys.stdout = stream
+    if sys.stderr is None:
+        sys.stderr = stream
+
+
+def _show_fatal_error(msg: str, log_path: Path) -> None:
+    full = f"{msg}\n\nDetails saved to:\n{log_path}"
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, full, "JNP AI Item Numbering — Startup Error", 0x10)
+            return
+        except Exception:
+            pass
+    try:
+        sys.stderr.write(full + "\n")
+    except Exception:
+        pass
+
+
 def main() -> None:
     settings = Settings()
-    lock_path = settings.data_dir / "app.lock"
-    existing_port = read_lock_port(lock_path)
-    if existing_port:
-        open_app_window(f"http://127.0.0.1:{existing_port}", settings.data_dir / "webview_profile")
-        return
-
-    api_port = find_free_port()
-    llm_port = find_free_port()
-    llm_mgr = LlamaProcessManager(settings, llm_port)
-    stop_event = threading.Event()
-    server_ref: dict = {"server": None}
-
-    def graceful_shutdown() -> None:
-        stop_event.set()
-        llm_mgr.stop()
-        remove_lock(lock_path)
-        srv = server_ref.get("server")
-        if srv is not None:
-            srv.should_exit = True
-
-    atexit.register(graceful_shutdown)
-    signal.signal(signal.SIGINT, lambda *_: graceful_shutdown())
-    signal.signal(signal.SIGTERM, lambda *_: graceful_shutdown())
-
-    state = AppState.create(
-        settings=settings,
-        restart_vlm_hook=llm_mgr.restart,
-        shutdown_hook=graceful_shutdown,
+    app_log_path = settings.logs_dir / "app.log"
+    ensure_std_streams(app_log_path)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        handlers=[logging.FileHandler(str(app_log_path), encoding="utf-8")],
+        force=True,
     )
-    if llm_mgr.start():
-        state.llama.set_base_url(llm_mgr.url())
-
-    app = create_app(state)
-    write_lock(lock_path, api_port)
-
-    config = uvicorn.Config(app, host="127.0.0.1", port=api_port, log_level="warning")
-    server = uvicorn.Server(config)
-    server_ref["server"] = server
-
-    def open_when_ready() -> None:
-        for _ in range(40):
-            if is_port_open(api_port):
-                open_app_window(f"http://127.0.0.1:{api_port}", settings.data_dir / "webview_profile")
-                return
-            time.sleep(0.15)
-
-    def watchdog() -> None:
-        # Give the UI 45s to open initially before enforcing heartbeat timeout
-        time.sleep(45)
-        while not stop_event.is_set():
-            if time.monotonic() - state.last_heartbeat > settings.heartbeat_timeout_sec:
-                graceful_shutdown()
-                return
-            time.sleep(5)
-
-    threading.Thread(target=open_when_ready, daemon=True).start()
-    if os.getenv("JNP_NO_WATCHDOG", "0") != "1":
-        threading.Thread(target=watchdog, daemon=True).start()
 
     try:
-        server.run()
-    finally:
-        graceful_shutdown()
+        lock_path = settings.data_dir / "app.lock"
+        existing_port = read_lock_port(lock_path)
+        if existing_port:
+            open_app_window(f"http://127.0.0.1:{existing_port}", settings.data_dir / "webview_profile")
+            return
+
+        api_port = find_free_port()
+        llm_port = find_free_port()
+        llm_mgr = LlamaProcessManager(settings, llm_port)
+        stop_event = threading.Event()
+        server_ref: dict = {"server": None}
+
+        def graceful_shutdown() -> None:
+            stop_event.set()
+            llm_mgr.stop()
+            remove_lock(lock_path)
+            srv = server_ref.get("server")
+            if srv is not None:
+                srv.should_exit = True
+
+        atexit.register(graceful_shutdown)
+        signal.signal(signal.SIGINT, lambda *_: graceful_shutdown())
+        signal.signal(signal.SIGTERM, lambda *_: graceful_shutdown())
+
+        state = AppState.create(
+            settings=settings,
+            restart_vlm_hook=llm_mgr.restart,
+            shutdown_hook=graceful_shutdown,
+        )
+        if llm_mgr.start():
+            state.llama.set_base_url(llm_mgr.url())
+
+        app = create_app(state)
+        write_lock(lock_path, api_port)
+
+        # log_config=None avoids uvicorn calling sys.stderr.isatty() in windowed EXE builds
+        config = uvicorn.Config(
+            app,
+            host="127.0.0.1",
+            port=api_port,
+            log_level="warning",
+            log_config=None,
+            use_colors=False,
+            access_log=False,
+        )
+        server = uvicorn.Server(config)
+        server_ref["server"] = server
+
+        def open_when_ready() -> None:
+            for _ in range(40):
+                if is_port_open(api_port):
+                    open_app_window(f"http://127.0.0.1:{api_port}", settings.data_dir / "webview_profile")
+                    return
+                time.sleep(0.15)
+
+        def watchdog() -> None:
+            # Give the UI 45s to open initially before enforcing heartbeat timeout
+            time.sleep(45)
+            while not stop_event.is_set():
+                if time.monotonic() - state.last_heartbeat > settings.heartbeat_timeout_sec:
+                    graceful_shutdown()
+                    return
+                time.sleep(5)
+
+        threading.Thread(target=open_when_ready, daemon=True).start()
+        if os.getenv("JNP_NO_WATCHDOG", "0") != "1":
+            threading.Thread(target=watchdog, daemon=True).start()
+
+        try:
+            server.run()
+        finally:
+            graceful_shutdown()
+    except Exception as exc:
+        logging.error("Fatal startup error:\n%s", traceback.format_exc())
+        _show_fatal_error(f"Could not start JNP AI Item Numbering:\n{exc}", app_log_path)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
