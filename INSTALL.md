@@ -1,7 +1,7 @@
 # Windows Installation Guide — JNP AI Item Numbering System
 
-> **Applies to:** Windows 10 (64-bit, 22H2+) & Windows 11 (64-bit) · **Release:** `v1.0.0` · **Reading time:** 3 minutes  
-> **Quick answer:** Download all 4 files from Release `v1.0.0` into **one folder**, double-click **`JNP-ItemNumbering-Setup.exe`**, click **Next → Next → Install → Finish**, then open the Desktop icon.
+> **Applies to:** Windows 10 (64-bit, 22H2+) & Windows 11 (64-bit) · **Release:** `v1.0.1` · **Reading time:** 3 minutes  
+> **Quick answer:** Download all 4 files from Release `v1.0.1` into **one folder**, double-click **`JNP-ItemNumbering-Setup.exe`**, click **Next → Next → Install → Finish**, then open the Desktop icon.
 
 ---
 
@@ -17,18 +17,18 @@ Before installing, confirm your Windows PC meets these basics:
 
 ---
 
-## 2. Download All 4 Installer Files (`v1.0.0`)
+## 2. Download All 4 Installer Files (`v1.0.1`)
 
 Create **one folder** on your PC — for example `Downloads\JNP-Setup\` — and download **all 4 files** below into that **exact same folder**:
 
 | File | Size | Direct Download | SHA-256 Checksum |
 | :--- | :---: | :--- | :--- |
-| **`JNP-ItemNumbering-Setup.exe`** | `2.02 MB` | [Download](https://github.com/VaibbhavPanchaal/jnp-item-numbering-ai/releases/download/v1.0.0/JNP-ItemNumbering-Setup.exe) | `0cd79181076665459bf7086e354d5b9d51f2f654fcec9c722f11bba1e3879dc0` |
-| **`JNP-ItemNumbering-Setup-1.bin`** | `1.77 GB` | [Download](https://github.com/VaibbhavPanchaal/jnp-item-numbering-ai/releases/download/v1.0.0/JNP-ItemNumbering-Setup-1.bin) | `fb00a2c411c7047aaeb789389a40dd734ca59f06b8c3568e654aa645513a2de5` |
-| **`JNP-ItemNumbering-Setup-2.bin`** | `1.16 GB` | [Download](https://github.com/VaibbhavPanchaal/jnp-item-numbering-ai/releases/download/v1.0.0/JNP-ItemNumbering-Setup-2.bin) | `da1f516a92f005d6a8d1bf6f7b6ad42b89adfa6f247a6c0906c8b3a73e32b260` |
-| **`HOW_TO_INSTALL.txt`** | `1.19 KB` | [Download](https://github.com/VaibbhavPanchaal/jnp-item-numbering-ai/releases/download/v1.0.0/HOW_TO_INSTALL.txt) | `d69730e4ffac47c5bf39a454338733ca7d3a4e73c8431281d035551574a6ec9d` |
+| **`JNP-ItemNumbering-Setup.exe`** | `2.02 MB` | [Download](https://github.com/VaibbhavPanchaal/jnp-item-numbering-ai/releases/download/v1.0.1/JNP-ItemNumbering-Setup.exe) | `a441a470cb9605478e0199b61d34b79a32118aba974f4c331467070a94161f82` |
+| **`JNP-ItemNumbering-Setup-1.bin`** | `1.77 GB` | [Download](https://github.com/VaibbhavPanchaal/jnp-item-numbering-ai/releases/download/v1.0.1/JNP-ItemNumbering-Setup-1.bin) | `8424ebc32bf14ef2cf6ecd2bfbe592b7e7a204d19e2c344f8c68d932a72ed22d` |
+| **`JNP-ItemNumbering-Setup-2.bin`** | `1.16 GB` | [Download](https://github.com/VaibbhavPanchaal/jnp-item-numbering-ai/releases/download/v1.0.1/JNP-ItemNumbering-Setup-2.bin) | `c4aa42ba8e939e8cd15eb77028e1a837021dbc133985acc5aea20e7fa15c145a` |
+| **`HOW_TO_INSTALL.txt`** | `1.19 KB` | [Download](https://github.com/VaibbhavPanchaal/jnp-item-numbering-ai/releases/download/v1.0.1/HOW_TO_INSTALL.txt) | `d69730e4ffac47c5bf39a454338733ca7d3a4e73c8431281d035551574a6ec9d` |
 
-> **Full release page:** https://github.com/VaibbhavPanchaal/jnp-item-numbering-ai/releases/tag/v1.0.0
+> **Full release page:** https://github.com/VaibbhavPanchaal/jnp-item-numbering-ai/releases/tag/v1.0.1
 
 > [!IMPORTANT]
 > **Keep all 4 files together in one folder.** Do not rename, move, or delete either `.bin` file — they hold the bundled offline AI models (`Qwen3-VL-4B-Instruct`, `nomic-embed-text-v1.5`, and `SigLIP`).
@@ -125,5 +125,5 @@ Want to compile a fresh `.exe` from source?
 ## Related Links
 
 - **[README.md](./README.md)** — Full overview, architecture diagram, benchmarks, part-number rules & developer quick start
-- **Releases (`v1.0.0`):** https://github.com/VaibbhavPanchaal/jnp-item-numbering-ai/releases/tag/v1.0.0
+- **Releases (`v1.0.1`):** https://github.com/VaibbhavPanchaal/jnp-item-numbering-ai/releases/tag/v1.0.1
 - **In-App Help Center:** Open the **Help** tab after installing

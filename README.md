@@ -9,7 +9,7 @@
 ![React 18](https://img.shields.io/badge/React-18%20%2B%20TypeScript-61DAFB?logo=react&logoColor=0B192C)
 ![SQLite](https://img.shields.io/badge/SQLite-WAL%20%2B%20FTS5%20%2B%20vec-003B57?logo=sqlite&logoColor=white)
 ![Windows x64](https://img.shields.io/badge/Windows-CPU--Only%20x64-0078D6?logo=windows&logoColor=white)
-![Tests](https://img.shields.io/badge/pytest-24%20passed-1a9c46)
+![Tests](https://img.shields.io/badge/pytest-25%20passed-1a9c46)
 
 </div>
 
@@ -23,7 +23,7 @@ Normal office users do **not** need Python, coding tools, Ollama, an account, or
 
 ### Step 1: Download the Installer
 1. Open the **[Releases](https://github.com/VaibbhavPanchaal/jnp-item-numbering-ai/releases)** page on this repository.
-2. Download **every file** listed under **`v1.0.0`** (`JNP-ItemNumbering-Setup.exe`, all `Setup-*.bin` files, and `HOW_TO_INSTALL.txt`) into **one folder** (for example, `Downloads`).
+2. Download **every file** listed under **`v1.0.1`** (`JNP-ItemNumbering-Setup.exe`, all `Setup-*.bin` files, and `HOW_TO_INSTALL.txt`) into **one folder** (for example, `Downloads`).
 
 > **Important:** Keep `Setup.exe` and all `.bin` files together in the same folder. Do not move or rename only one file.
 
