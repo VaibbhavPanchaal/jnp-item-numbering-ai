@@ -9,7 +9,7 @@
 ![React 18](https://img.shields.io/badge/React-18%20%2B%20TypeScript-61DAFB?logo=react&logoColor=0B192C)
 ![SQLite](https://img.shields.io/badge/SQLite-WAL%20%2B%20FTS5%20%2B%20vec-003B57?logo=sqlite&logoColor=white)
 ![Windows x64](https://img.shields.io/badge/Windows-CPU--Only%20x64-0078D6?logo=windows&logoColor=white)
-![Tests](https://img.shields.io/badge/pytest-25%20passed-1a9c46)
+![Tests](https://img.shields.io/badge/pytest-29%20passed-1a9c46)
 
 </div>
 
@@ -23,7 +23,7 @@ Normal office users do **not** need Python, coding tools, Ollama, an account, or
 
 ### Step 1: Download the Installer
 1. Open the **[Releases](https://github.com/VaibbhavPanchaal/jnp-item-numbering-ai/releases)** page on this repository.
-2. Download **every file** listed under **`v1.0.1`** (`JNP-ItemNumbering-Setup.exe`, all `Setup-*.bin` files, and `HOW_TO_INSTALL.txt`) into **one folder** (for example, `Downloads`).
+2. Download **every file** listed under **`v1.0.2`** (`JNP-ItemNumbering-Setup.exe`, all `Setup-*.bin` files, and `HOW_TO_INSTALL.txt`) into **one folder** (for example, `Downloads`).
 
 > **Important:** Keep `Setup.exe` and all `.bin` files together in the same folder. Do not move or rename only one file.
 
@@ -165,7 +165,7 @@ cd ../backend && uv run pytest -v
 
 ### Option A — Cloud Build on GitHub Actions *(No Windows PC Needed)*
 Open **Actions → Build Windows Installer → Run workflow** (`.github/workflows/build-windows.yml`).
-It compiles `JNP-ItemNumbering-Setup.exe` + `Setup-*.bin` slices (each ≤1.9 GB) + `HOW_TO_INSTALL.txt` and automatically publishes them to **Releases (`v1.0.0`)**.
+It compiles `JNP-ItemNumbering-Setup.exe` + `Setup-*.bin` slices (each ≤1.9 GB) + `HOW_TO_INSTALL.txt` and automatically publishes them to **Releases (`v1.0.2`)**.
 
 ### Option B — Build Locally on a Windows 10/11 PC
 Double-click **`packaging\windows\BUILD-INSTALLER.bat`** *(checks Python 3.12, Node.js 22, `uv`, and Inno Setup 6 automatically)* — or run in PowerShell:
@@ -219,7 +219,7 @@ jnp-item-numbering-ai/
 │   │   └── main.py          # FastAPI app + SPA serving
 │   ├── launcher.py          # Single-instance lock, Windows Job Object, Edge app window, watchdog
 │   ├── seed_db.py           # CLI ERP importer
-│   └── tests/               # 9 pytest modules (24 tests)
+│   └── tests/               # 10 pytest modules (29 tests)
 ├── frontend/
 │   └── src/
 │       ├── api/client.ts    # Typed API + SSE client
