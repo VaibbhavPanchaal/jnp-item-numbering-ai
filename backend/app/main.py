@@ -1,16 +1,27 @@
 from __future__ import annotations
 
+from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
+import time
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import Settings
 from app.routers import health, imports, items, search, sync, taxonomy, system
 from app.state import AppState
+
+
+def _percentile(values: list[float], pct: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    idx = min(len(ordered) - 1, max(0, int(round((pct / 100.0) * (len(ordered) - 1)))))
+    return round(ordered[idx], 2)
 
 
 def create_app(state: AppState | None = None) -> FastAPI:
@@ -25,10 +36,30 @@ def create_app(state: AppState | None = None) -> FastAPI:
         except Exception:
             pass
 
-    app = FastAPI(title="JNP AI Item Numbering System", version="1.0.0", lifespan=lifespan)
+    app = FastAPI(title="JNP AI Item Numbering System", version="1.0.2", lifespan=lifespan)
     if state is not None:
         app.state.ctx = state
 
+    # Zero-dependency rolling p50/p95 API latency tracker (last 200 samples)
+    latencies: deque[float] = deque(maxlen=200)
+    app.state.latency_summary = lambda: {
+        "samples": len(latencies),
+        "p50_ms": _percentile(list(latencies), 50),
+        "p95_ms": _percentile(list(latencies), 95),
+    }
+
+    @app.middleware("http")
+    async def record_latency(request: Request, call_next):
+        if not request.url.path.startswith("/api/") or request.url.path == "/api/heartbeat":
+            return await call_next(request)
+        t0 = time.perf_counter()
+        response = await call_next(request)
+        ms = (time.perf_counter() - t0) * 1000.0
+        latencies.append(ms)
+        response.headers["X-Response-Time-Ms"] = f"{ms:.2f}"
+        return response
+
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[

@@ -8,13 +8,13 @@ on:
         type: boolean
         default: false
       publish_release:
-        description: "Publish compiled Setup.exe + .bin slices to GitHub Release v1.0.0"
+        description: "Publish compiled Setup.exe + .bin slices to GitHub Release"
         type: boolean
         default: true
       release_tag:
         description: "Release tag to publish (used when publish_release=true)"
         type: string
-        default: "v1.0.0"
+        default: "v1.0.2"
 
 permissions:
   contents: write
@@ -24,15 +24,15 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
 
-      - uses: astral-sh/setup-uv@v4
+      - uses: astral-sh/setup-uv@v10
         with:
-          enable-cache: true
+          enable-cache: false
 
       - name: Install Inno Setup 6
         shell: pwsh
@@ -56,7 +56,7 @@ jobs:
         run: Get-ChildItem dist-installer | Select-Object Name, @{N="SizeMB";E={[math]::Round($_.Length/1MB,1)}}
 
       - name: Upload Installer Artifact (Setup.exe + Setup-*.bin)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: JNP-ItemNumbering-Windows-Installer
           path: dist-installer/*
@@ -74,5 +74,5 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $Tag $Files --clobber
           } else {
-            gh release create $Tag $Files --title "JNP AI Item Numbering $Tag" --notes "Download ALL files together into one folder, then double-click JNP-ItemNumbering-Setup.exe. See HOW_TO_INSTALL.txt for easy 3-step instructions."
+            gh release create $Tag $Files --title "JNP AI Item Numbering $Tag" --notes "Download ALL files together into one folder, then double-click JNP-ItemNumbering-Setup.exe. See INSTALL.md for step-by-step instructions."
           }

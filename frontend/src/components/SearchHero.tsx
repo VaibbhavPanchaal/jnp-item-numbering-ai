@@ -282,7 +282,7 @@ export function SearchHero({
               >
                 <div className="row" style={{ gap: 10 }}>
                   {h.item.primary_thumb_url && (
-                    <img src={h.item.primary_thumb_url} alt="" style={{ width: 32, height: 32, objectFit: 'cover', borderRadius: 6 }} />
+                    <img src={h.item.primary_thumb_url} alt="" width={32} height={32} loading="lazy" decoding="async" style={{ width: 32, height: 32, objectFit: 'cover', borderRadius: 6 }} />
                   )}
                   <div>
                     <div style={{ fontWeight: 600, fontSize: 13 }}>{h.item.standardized_name}</div>

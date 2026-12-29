@@ -18,8 +18,12 @@ from app.services.onnx_embedder import (
 )
 
 
-def row_to_item_dict(conn: sqlite3.Connection, row: sqlite3.Row, include_images: bool = True) -> dict[str, Any]:
-    iid = row["id"]
+def _build_item_dict(
+    row: sqlite3.Row,
+    aliases: list[str],
+    images: list[dict[str, Any]],
+    primary_thumb: str | None,
+) -> dict[str, Any]:
     alt_uoms = []
     attrs = {}
     try:
@@ -30,40 +34,8 @@ def row_to_item_dict(conn: sqlite3.Connection, row: sqlite3.Row, include_images:
         attrs = json.loads(row["attributes_json"] or "{}")
     except Exception:
         pass
-    aliases = [
-        r[0]
-        for r in conn.execute(
-            "SELECT alias FROM item_aliases WHERE item_id = ? AND deleted_at IS NULL ORDER BY alias",
-            (iid,),
-        ).fetchall()
-    ]
-    images = []
-    primary_thumb = None
-    if include_images:
-        img_rows = conn.execute(
-            """SELECT id, item_id, file_path, thumb_path, sha256, is_primary, width, height
-               FROM item_images WHERE item_id = ? AND deleted_at IS NULL
-               ORDER BY is_primary DESC, updated_at DESC""",
-            (iid,),
-        ).fetchall()
-        for ir in img_rows:
-            t_url = f"/api/files/{ir['thumb_path']}" if ir["thumb_path"] else None
-            o_url = f"/api/files/{ir['file_path']}" if ir["file_path"] else None
-            if ir["is_primary"] or primary_thumb is None:
-                primary_thumb = t_url
-            images.append({
-                "id": ir["id"],
-                "item_id": ir["item_id"],
-                "thumb_url": t_url,
-                "orig_url": o_url,
-                "sha256": ir["sha256"],
-                "is_primary": bool(ir["is_primary"]),
-                "width": ir["width"],
-                "height": ir["height"],
-            })
-
     return {
-        "id": iid,
+        "id": row["id"],
         "erp_id": row["erp_id"],
         "part_no": row["part_no"],
         "conflict_code": row["conflict_code"],
@@ -105,6 +77,59 @@ def row_to_item_dict(conn: sqlite3.Connection, row: sqlite3.Row, include_images:
         "aliases": aliases,
         "images": images,
     }
+
+
+def rows_to_item_dicts(
+    conn: sqlite3.Connection,
+    rows: list[sqlite3.Row],
+    include_images: bool = True,
+) -> list[dict[str, Any]]:
+    """Batch-hydrate items with aliases & images in 2 queries (eliminates N+1)."""
+    if not rows:
+        return []
+    ids = [str(r["id"]) for r in rows]
+    placeholders = ",".join("?" for _ in ids)
+
+    alias_map: dict[str, list[str]] = {iid: [] for iid in ids}
+    for ar in conn.execute(
+        f"SELECT item_id, alias FROM item_aliases WHERE item_id IN ({placeholders}) AND deleted_at IS NULL ORDER BY alias",
+        ids,
+    ).fetchall():
+        alias_map[str(ar["item_id"])].append(ar["alias"])
+
+    images_map: dict[str, list[dict[str, Any]]] = {iid: [] for iid in ids}
+    primary_map: dict[str, str | None] = {iid: None for iid in ids}
+    if include_images:
+        for ir in conn.execute(
+            f"""SELECT id, item_id, file_path, thumb_path, sha256, is_primary, width, height
+                FROM item_images WHERE item_id IN ({placeholders}) AND deleted_at IS NULL
+                ORDER BY is_primary DESC, updated_at DESC""",
+            ids,
+        ).fetchall():
+            iid = str(ir["item_id"])
+            t_url = f"/api/files/{ir['thumb_path']}" if ir["thumb_path"] else None
+            o_url = f"/api/files/{ir['file_path']}" if ir["file_path"] else None
+            if ir["is_primary"] or primary_map[iid] is None:
+                primary_map[iid] = t_url
+            images_map[iid].append({
+                "id": ir["id"],
+                "item_id": iid,
+                "thumb_url": t_url,
+                "orig_url": o_url,
+                "sha256": ir["sha256"],
+                "is_primary": bool(ir["is_primary"]),
+                "width": ir["width"],
+                "height": ir["height"],
+            })
+
+    return [
+        _build_item_dict(r, alias_map[str(r["id"])], images_map[str(r["id"])], primary_map[str(r["id"])])
+        for r in rows
+    ]
+
+
+def row_to_item_dict(conn: sqlite3.Connection, row: sqlite3.Row, include_images: bool = True) -> dict[str, Any]:
+    return rows_to_item_dicts(conn, [row], include_images=include_images)[0]
 
 
 def exact_lookup(conn: sqlite3.Connection, query: str) -> list[sqlite3.Row]:
@@ -261,8 +286,10 @@ def hybrid_search(
     q_norm = normalize_for_match(q)
     q_nobrand = strip_brand_tokens(q)
 
+    # Hydrate all matched rows in 2 batched queries (zero N+1)
+    item_dicts = rows_to_item_dicts(conn, rows, include_images=True)
     results: list[dict[str, Any]] = []
-    for r in rows:
+    for r, item_dict in zip(rows, item_dicts):
         iid = r["id"]
         if iid in exact_hits:
             final_score = 1.0
@@ -311,7 +338,6 @@ def hybrid_search(
         if has_text and q_nobrand and strip_brand_tokens(r["name"]) == q_nobrand and q_norm != normalize_for_match(r["name"]):
             brand_only_match = True
 
-        item_dict = row_to_item_dict(conn, r, include_images=True)
         results.append({
             "item": item_dict,
             "score": round(min(1.0, final_score), 4),

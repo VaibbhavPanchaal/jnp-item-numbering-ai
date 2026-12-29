@@ -14,6 +14,7 @@ import atexit
 import io
 import json
 import logging
+from logging.handlers import RotatingFileHandler
 import os
 import shutil
 import signal
@@ -279,16 +280,28 @@ def _show_fatal_error(msg: str, log_path: Path) -> None:
         pass
 
 
+class _JsonLogFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        return json.dumps({
+            "ts": self.formatTime(record, "%Y-%m-%dT%H:%M:%S"),
+            "level": record.levelname,
+            "logger": record.name,
+            "msg": record.getMessage(),
+        }, ensure_ascii=False)
+
+
 def main() -> None:
     settings = Settings()
     app_log_path = settings.logs_dir / "app.log"
     ensure_std_streams(app_log_path)
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-        handlers=[logging.FileHandler(str(app_log_path), encoding="utf-8")],
-        force=True,
+    rot_handler = RotatingFileHandler(
+        str(app_log_path),
+        maxBytes=5 * 1024 * 1024,  # 5 MB per file
+        backupCount=3,
+        encoding="utf-8",
     )
+    rot_handler.setFormatter(_JsonLogFormatter())
+    logging.basicConfig(level=logging.INFO, handlers=[rot_handler], force=True)
 
     try:
         lock_path = settings.data_dir / "app.lock"

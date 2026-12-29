@@ -5,10 +5,12 @@ perception/OCR/attribute hints that pass through `jnp_code.py` deterministic val
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
 import re
+import time
 from typing import Any, Callable
 
 import httpx
@@ -67,9 +69,30 @@ class LlamaServerClient:
         self.timeout_sec = timeout_sec
         self.disabled = disabled
         self._restart_hook = restart_hook
+        # Serialize CPU VLM inference (prevents stacking 4B runs on 8 GB PCs)
+        self._semaphore = asyncio.Semaphore(1)
+        # Lightweight circuit breaker: 3 consecutive failures -> 30s cooldown
+        self._failure_count = 0
+        self._circuit_open_until = 0.0
+        self._max_failures = 3
+        self._cooldown_sec = 30.0
+
+    def _is_circuit_open(self) -> bool:
+        return time.monotonic() < self._circuit_open_until
+
+    def _record_success(self) -> None:
+        self._failure_count = 0
+        self._circuit_open_until = 0.0
+
+    def _record_failure(self) -> None:
+        self._failure_count += 1
+        if self._failure_count >= self._max_failures:
+            self._circuit_open_until = time.monotonic() + self._cooldown_sec
+            logger.warning("VLM circuit breaker opened for %.0fs after %d failures", self._cooldown_sec, self._failure_count)
 
     def set_base_url(self, url: str) -> None:
         self.base_url = url.rstrip("/")
+        self._record_success()
 
     async def get_status(self) -> dict[str, Any]:
         if self.disabled or not self.base_url:
@@ -78,6 +101,14 @@ class LlamaServerClient:
                 "model": self.model_name,
                 "url": self.base_url or None,
                 "detail": "Disabled or llama-server not running (Stage 1 search active).",
+            }
+        if self._is_circuit_open():
+            rem = max(1, int(self._circuit_open_until - time.monotonic()))
+            return {
+                "state": "OFFLINE",
+                "model": self.model_name,
+                "url": self.base_url,
+                "detail": f"Cooldown active after repeated VLM errors ({rem}s remaining).",
             }
         try:
             async with httpx.AsyncClient(timeout=2.5) as client:
@@ -91,6 +122,7 @@ class LlamaServerClient:
             return {"state": "OFFLINE", "model": self.model_name, "url": self.base_url, "detail": str(exc)[:120]}
 
     def restart(self) -> bool:
+        self._record_success()
         if self._restart_hook:
             return bool(self._restart_hook())
         return False
@@ -102,6 +134,8 @@ class LlamaServerClient:
     ) -> dict[str, Any]:
         if self.disabled or not self.base_url:
             raise RuntimeError("VLM offline")
+        if self._is_circuit_open():
+            raise RuntimeError("VLM temporarily paused (circuit breaker cooldown)")
         content: list[dict[str, Any]] = []
         prompt_text = (
             f"Item text / clue: {query_text.strip()}"
@@ -125,9 +159,16 @@ class LlamaServerClient:
                 {"role": "user", "content": content},
             ],
         }
-        async with httpx.AsyncClient(timeout=self.timeout_sec) as client:
-            resp = await client.post(f"{self.base_url}/v1/chat/completions", json=payload)
-            resp.raise_for_status()
-            data = resp.json()
-            text = data["choices"][0]["message"]["content"]
-            return _extract_json_object(text)
+        async with self._semaphore:
+            try:
+                async with httpx.AsyncClient(timeout=self.timeout_sec) as client:
+                    resp = await client.post(f"{self.base_url}/v1/chat/completions", json=payload)
+                    resp.raise_for_status()
+                    data = resp.json()
+                    text = data["choices"][0]["message"]["content"]
+                    parsed = _extract_json_object(text)
+                    self._record_success()
+                    return parsed
+            except Exception:
+                self._record_failure()
+                raise

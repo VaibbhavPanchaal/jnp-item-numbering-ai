@@ -397,6 +397,21 @@ tbody tr:hover { background: var(--bg-subtle); }
   line-height: 1.55;
 }
 
+.skeleton {
+  background: linear-gradient(90deg, var(--bg-subtle) 25%, var(--border) 50%, var(--bg-subtle) 75%);
+  background-size: 200% 100%;
+  border-radius: 6px;
+  animation: jnp-shimmer 1.2s ease-in-out infinite;
+}
+@keyframes jnp-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton { animation: none; }
+  .nav-pill, .kpi-card, .btn, .input, .select, .textarea, .help-nav-item { transition: none; }
+}
+
 @media (max-width: 860px) {
   .help-layout { grid-template-columns: 1fr; }
   .help-sidebar { position: static; }

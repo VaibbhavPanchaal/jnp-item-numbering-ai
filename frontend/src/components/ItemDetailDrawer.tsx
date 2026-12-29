@@ -222,6 +222,10 @@ export function ItemDetailDrawer({ itemId, masters, onClose, onUpdated, onCopy }
                     <img
                       src={img.thumb_url || img.orig_url || ''}
                       alt=""
+                      width={82}
+                      height={82}
+                      loading="lazy"
+                      decoding="async"
                       style={{
                         width: 82, height: 82, objectFit: 'cover', borderRadius: 10,
                         border: img.is_primary ? '2px solid var(--accent)' : '1px solid var(--border)',

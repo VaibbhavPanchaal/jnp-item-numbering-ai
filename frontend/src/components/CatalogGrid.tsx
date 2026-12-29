@@ -109,7 +109,56 @@ export function CatalogGrid({ masters, initialFilter, onSelectItem, onCopy }: Pr
       </div>
 
       {loading ? (
-        <div className="muted text-sm">Loading…</div>
+        view === 'table' ? (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>ERP ID</th>
+                  <th>Item Name</th>
+                  <th>ERP Group</th>
+                  <th>UOM</th>
+                  <th>Official Part No.</th>
+                  <th>Legacy / OEM</th>
+                </tr>
+              </thead>
+              <tbody>
+                {Array.from({ length: 8 }).map((_, idx) => (
+                  <tr key={idx}>
+                    <td><div className="skeleton" style={{ width: 42, height: 14 }} /></td>
+                    <td><div className="skeleton" style={{ width: '75%', height: 14 }} /></td>
+                    <td><div className="skeleton" style={{ width: 90, height: 14 }} /></td>
+                    <td><div className="skeleton" style={{ width: 38, height: 14 }} /></td>
+                    <td><div className="skeleton" style={{ width: 118, height: 22, borderRadius: 8 }} /></td>
+                    <td><div className="skeleton" style={{ width: 84, height: 14 }} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="bento-grid">
+            {Array.from({ length: 8 }).map((_, idx) => (
+              <div key={idx} className="glass-card stack" style={{ padding: 14, gap: 10 }}>
+                <div className="skeleton" style={{ width: 58, height: 18, borderRadius: 999 }} />
+                <div className="skeleton" style={{ width: '88%', height: 15 }} />
+                <div className="skeleton" style={{ width: '55%', height: 12 }} />
+                <div className="skeleton" style={{ width: 120, height: 24, borderRadius: 8 }} />
+              </div>
+            ))}
+          </div>
+        )
+      ) : items.length === 0 ? (
+        <div className="glass-card stack" style={{ padding: 28, alignItems: 'center', textAlign: 'center', background: 'var(--bg-subtle)' }}>
+          <div style={{ fontWeight: 700, fontSize: 15 }}>No matching items found</div>
+          <div className="text-sm muted">Try adjusting your search text, Master/Group filter, or Code State.</div>
+          <button
+            className="btn btn-sm btn-primary"
+            onClick={() => { setQ(''); setMt(''); setGr(''); setStatus(''); setRecStatus('ACTIVE'); setOffset(0); }}
+          >
+            Reset filters
+          </button>
+        </div>
       ) : view === 'table' ? (
         <div className="table-wrap">
           <table>
@@ -130,7 +179,15 @@ export function CatalogGrid({ masters, initialFilter, onSelectItem, onCopy }: Pr
                   <td>
                     <div className="row" style={{ gap: 8 }}>
                       {it.primary_thumb_url && (
-                        <img src={it.primary_thumb_url} alt="" style={{ width: 28, height: 28, objectFit: 'cover', borderRadius: 6 }} />
+                        <img
+                          src={it.primary_thumb_url}
+                          alt=""
+                          width={28}
+                          height={28}
+                          loading="lazy"
+                          decoding="async"
+                          style={{ width: 28, height: 28, objectFit: 'cover', borderRadius: 6 }}
+                        />
                       )}
                       <div>
                         <div style={{ fontWeight: 600 }}>{it.standardized_name}</div>
@@ -172,7 +229,14 @@ export function CatalogGrid({ masters, initialFilter, onSelectItem, onCopy }: Pr
                 <span className="text-xs muted">{it.primary_uom || ''}</span>
               </div>
               {it.primary_thumb_url && (
-                <img src={it.primary_thumb_url} alt="" style={{ width: '100%', height: 110, objectFit: 'cover', borderRadius: 10 }} />
+                <img
+                  src={it.primary_thumb_url}
+                  alt=""
+                  height={110}
+                  loading="lazy"
+                  decoding="async"
+                  style={{ width: '100%', height: 110, objectFit: 'cover', borderRadius: 10 }}
+                />
               )}
               <div style={{ fontWeight: 600, fontSize: 13 }}>{it.standardized_name}</div>
               <div className="text-xs muted">{it.item_group_erp || '—'}</div>

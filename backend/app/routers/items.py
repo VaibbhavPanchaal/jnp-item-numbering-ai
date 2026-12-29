@@ -32,7 +32,7 @@ from app.services.onnx_embedder import (
     upsert_image_vector,
     upsert_text_vector,
 )
-from app.services.search_service import row_to_item_dict
+from app.services.search_service import row_to_item_dict, rows_to_item_dicts
 from app.services.storage import InvalidUploadError, safe_resolve_under, save_item_image
 
 router = APIRouter(prefix="/api", tags=["items"])
@@ -118,7 +118,7 @@ def list_items(
         "total": total,
         "limit": limit,
         "offset": offset,
-        "items": [row_to_item_dict(conn, r, include_images=True) for r in rows],
+        "items": rows_to_item_dicts(conn, rows, include_images=True),
     }
 
 

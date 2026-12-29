@@ -63,6 +63,7 @@ async def get_health(request: Request):
         },
         "last_nas_sync_at": get_meta(conn, "last_nas_sync_at", ""),
         "last_erp_export_at": get_meta(conn, "last_erp_export_at", ""),
+        "latency": request.app.state.latency_summary() if hasattr(request.app.state, "latency_summary") else None,
     }
 
 
