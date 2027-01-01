@@ -256,7 +256,7 @@ export function SearchHero({
             Find or Number an Item
           </h1>
           <div className="text-sm muted" style={{ marginTop: 4 }}>
-            Search by name, code, ERP/OEM ID, HSN, category, site alias (<b>SILING</b>, <b>GHAMELA</b>), or same-use items (<b>DUCT TAPE ↔ PLASTIC TAPE</b>, <b>TELTONIKA ↔ GPS DEVICE</b>) — or drop/paste/snap up to 5 photos.
+            Search by name, code, ERP/OEM ID, HSN, or category — or drop/paste/snap up to 5 photos.
           </div>
         </div>
         <div className="row">
