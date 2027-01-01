@@ -81,7 +81,7 @@ export function ItemDetailDrawer({ itemId, masters, onClose, onOpenChecklist, on
     try {
       const updated = await api.assignCode(itemId, {
         master_code: mt, group_code: gr, type_code: tp, spec_code: spec || '000',
-        allow_recode: item?.part_no_status === 'OFFICIAL_11',
+        allow_recode: item?.part_no_status === 'OFFICIAL_11' || item?.part_no_status === 'OFFICIAL_EQ_12',
       });
       await reload();
       onUpdated(`Assigned ${updated.part_no}`);
@@ -201,7 +201,7 @@ export function ItemDetailDrawer({ itemId, masters, onClose, onOpenChecklist, on
             {/* Assign / Re-code */}
             <div className="glass-card stack" style={{ padding: 14 }}>
               <div className="text-xs muted" style={{ fontWeight: 600 }}>
-                {item.part_no_status === 'OFFICIAL_11' ? 'Re-code Official Part No.' : 'Assign Official 11-Char Part No.'}
+                {item.part_no_status === 'OFFICIAL_11' || item.part_no_status === 'OFFICIAL_EQ_12' ? 'Re-code Official Part No.' : 'Assign Official Part No.'}
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 8 }}>
                 <select className="select" value={mt} onChange={(e) => setMt(e.target.value)} title="Official Master">
@@ -218,7 +218,7 @@ export function ItemDetailDrawer({ itemId, masters, onClose, onOpenChecklist, on
                 <input className="input mono" maxLength={3} value={spec} onChange={(e) => setSpec(e.target.value.toUpperCase())} placeholder="SPEC" />
               </div>
               <button className="btn btn-success btn-sm" disabled={busy} onClick={assignOrRecode}>
-                {item.part_no_status === 'OFFICIAL_11' ? 'Re-code (keeps old in Legacy)' : 'Assign Next Official Code'}
+                {item.part_no_status === 'OFFICIAL_11' || item.part_no_status === 'OFFICIAL_EQ_12' ? 'Re-code (keeps old in Legacy)' : 'Assign Next Official Code'}
               </button>
             </div>
 

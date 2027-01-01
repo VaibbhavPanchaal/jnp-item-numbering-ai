@@ -211,9 +211,9 @@ def test_empty_database_all_endpoints_safe(tmp_path: Path):
         assert c.get("/api/sync/status").status_code == 200
         assert c.get("/api/sync/export-zip").status_code == 200
         assert c.get("/api/taxonomy").status_code == 200
-        assert len(c.get("/api/taxonomy").json()["masters"]) == 13
+        assert len(c.get("/api/taxonomy").json()["masters"]) == 14
         total_groups = sum(len(m["groups"]) for m in c.get("/api/taxonomy").json()["masters"])
-        assert total_groups == 50
+        assert total_groups == 65
 
 
 def test_csv_formula_and_unicode_handling(tmp_path: Path):

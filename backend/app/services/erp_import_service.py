@@ -40,6 +40,7 @@ from app.models.jnp_code import (
     extract_spec_from_name,
     normalize_for_match,
     parse_jnp_code,
+    resync_eq_sequences,
     resync_sequences,
     standardize_item_name,
     strip_brand_tokens,
@@ -331,6 +332,7 @@ def commit_erp_import(
             record_status = "ARCHIVED" if is_ph else "ACTIVE"
 
             mt = gr = tp = sp = rn = None
+            scheme = "EQ_12" if status == "OFFICIAL_EQ_12" else "GENERAL_11"
             if off_part:
                 parsed = parse_jnp_code(off_part)
                 mt, gr, tp, sp, rn = (
@@ -348,15 +350,16 @@ def commit_erp_import(
 
             raw_json = json.dumps(rec, ensure_ascii=False)
             if existing is None:
-                # Guard against partial unique collision if two ERP IDs share identical OFFICIAL_11
+                # Guard against partial unique collision if two ERP IDs share identical official code
                 if off_part:
                     dup = conn.execute(
-                        """SELECT id FROM items WHERE part_no = ? AND part_no_status = 'OFFICIAL_11'
+                        """SELECT id FROM items WHERE part_no = ? AND part_no_status IN ('OFFICIAL_11', 'OFFICIAL_EQ_12')
                            AND record_status = 'ACTIVE'""",
                         (off_part,),
                     ).fetchone()
                     if dup:
                         status = "LEGACY_NONSTD"
+                        scheme = "GENERAL_11"
                         leg_part = off_part
                         off_part = None
                         mt = gr = tp = sp = rn = None
@@ -369,10 +372,10 @@ def commit_erp_import(
                         tax_name, item_type_erp, item_group_erp, parent_group_erp,
                         primary_uom, alt_uoms_json, vat_tax_type, excise_tax_type,
                         hsn_code, purchase_account, raw_erp_row_json,
-                        record_status, part_no_status, is_placeholder, swapped_short_flag,
+                        record_status, part_no_status, numbering_scheme, is_placeholder, swapped_short_flag,
                         needs_rename_note, needs_erp_export, curated_by_user,
                         origin_pc_id, updated_at, sync_version
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, 1)""",
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, 1)""",
                     (
                         item_id,
                         erp_id or None,
@@ -397,6 +400,7 @@ def commit_erp_import(
                         raw_json,
                         record_status,
                         status,
+                        scheme,
                         1 if is_ph else 0,
                         1 if swapped else 0,
                         1 if needs_rn else 0,
@@ -469,6 +473,7 @@ def commit_erp_import(
 
         clusters = _build_duplicate_clusters(conn, now)
         seq_count = resync_sequences(conn)
+        resync_eq_sequences(conn)
         fts_count = rebuild_all_fts(conn)
 
     return {

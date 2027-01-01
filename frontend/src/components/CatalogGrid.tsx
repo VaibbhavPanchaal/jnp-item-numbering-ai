@@ -236,7 +236,8 @@ export function CatalogGrid({ masters, initialFilter, onAddNewItem, onSelectItem
         </select>
         <select className="select" style={{ flex: '1 1 140px' }} value={status} onChange={(e) => { setStatus(e.target.value); setOffset(0); }}>
           <option value="">All Code States</option>
-          <option value="OFFICIAL_11">OFFICIAL_11</option>
+          <option value="OFFICIAL_11">OFFICIAL_11 (General)</option>
+          <option value="OFFICIAL_EQ_12">OFFICIAL_EQ_12 (EQ Parts)</option>
           <option value="UNASSIGNED">UNASSIGNED</option>
           <option value="NONMANUAL_11">NONMANUAL_11</option>
           <option value="LEGACY_NONSTD">LEGACY_NONSTD</option>

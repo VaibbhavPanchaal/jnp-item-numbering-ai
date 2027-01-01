@@ -13,8 +13,10 @@ from app.models.jnp_code import (
     InvalidJnpCodeError,
     SequenceExhaustedError,
     allocate_next_code,
+    allocate_next_eq_code,
     classify_raw_part_no,
     normalize_for_match,
+    parse_jnp_code,
     preview_next_code,
     standardize_item_name,
 )
@@ -74,6 +76,7 @@ def list_items(
     item_type_erp: str | None = None,
     taxonomy_mode: str = "include_suggested",
     part_no_status: str | None = None,
+    numbering_scheme: str | None = None,
     record_status: str = "ACTIVE",
     needs_erp_export: bool | None = None,
     has_photo: bool | None = None,
@@ -112,6 +115,9 @@ def list_items(
         if part_no_status:
             clauses.append("part_no_status = ?")
             params.append(part_no_status.upper())
+    if numbering_scheme:
+        clauses.append("numbering_scheme = ?")
+        params.append(numbering_scheme.upper().strip())
 
     if parent_group_erp:
         if parent_group_erp == "__NONE__":
@@ -283,12 +289,25 @@ def create_item(request: Request, body: ItemCreateRequest):
     std_name = standardize_item_name(body.name)
     norm_name = normalize_for_match(body.name)
 
+    is_eq12 = body.numbering_scheme == "EQ_12"
     try:
         with write_tx(st.conn):
-            code, mt, gr, tp, sp, rn = allocate_next_code(
-                st.conn, body.master_code, body.group_code, body.type_code, body.spec_code
-            )
-            _maybe_register_type_code(st.conn, mt, gr, tp, body.type_name, std_name, now)
+            if is_eq12:
+                code, mt, gr, tp, sp, rn = allocate_next_eq_code(
+                    st.conn, body.group_code, body.eq_name_code or body.spec_code
+                )
+                part_status = "OFFICIAL_EQ_12"
+                scheme = "EQ_12"
+                # Respect A4: keep short_name blank unless explicitly entered by user
+                short_val = body.short_name.upper().strip() if body.short_name and body.short_name.strip() else None
+            else:
+                code, mt, gr, tp, sp, rn = allocate_next_code(
+                    st.conn, body.master_code, body.group_code, body.type_code, body.spec_code
+                )
+                _maybe_register_type_code(st.conn, mt, gr, tp, body.type_name, std_name, now)
+                part_status = "OFFICIAL_11"
+                scheme = "GENERAL_11"
+                short_val = body.short_name.upper().strip() if body.short_name and body.short_name.strip() else None
             st.conn.execute(
                 """INSERT INTO items(
                     id, erp_id, part_no, legacy_part_no, oem_part_no, short_name,
@@ -297,18 +316,18 @@ def create_item(request: Request, body: ItemCreateRequest):
                     tax_name, item_type_erp, item_group_erp, parent_group_erp,
                     primary_uom, alt_uoms_json, hsn_code, purchase_account,
                     brand, attributes_json, ai_caption,
-                    record_status, part_no_status,
+                    record_status, part_no_status, numbering_scheme,
                     needs_erp_export, erp_sync_status, erp_checklist_json,
                     is_brand_override, curated_by_user,
                     part_no_assigned_at, origin_pc_id, updated_at, sync_version
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 'OFFICIAL_11', 1, ?, '{}', ?, 1, ?, ?, ?, 1)""",
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, 1, ?, '{}', ?, 1, ?, ?, ?, 1)""",
                 (
                     item_id,
                     body.erp_id.strip() if body.erp_id and body.erp_id.strip() else None,
                     code,
                     body.legacy_part_no or None,
                     body.oem_part_no.upper().strip() if body.oem_part_no else None,
-                    body.short_name.upper().strip() if body.short_name else None,
+                    short_val,
                     body.name.strip(),
                     std_name,
                     norm_name,
@@ -324,6 +343,8 @@ def create_item(request: Request, body: ItemCreateRequest):
                     body.brand.upper().strip() if body.brand else None,
                     json.dumps(body.attributes or {}),
                     body.ai_caption or None,
+                    part_status,
+                    scheme,
                     "PENDING_ADD" if not (body.erp_id and body.erp_id.strip()) else "PENDING_UPDATE",
                     1 if body.brand_override else 0,
                     now,
@@ -468,27 +489,37 @@ def assign_code(request: Request, item_id: str, body: AssignCodeRequest):
     row = st.conn.execute("SELECT * FROM items WHERE id=? AND deleted_at IS NULL", (item_id,)).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Item not found.")
-    if row["part_no_status"] == "OFFICIAL_11" and row["part_no"] and not body.allow_recode:
+    if row["part_no_status"] in ("OFFICIAL_11", "OFFICIAL_EQ_12") and row["part_no"] and not body.allow_recode:
         raise HTTPException(status_code=409, detail=f"Item already has official code {row['part_no']}. Enable allow_recode to replace.")
 
     now = utc_now_iso()
     old_code = row["part_no"] or row["legacy_part_no"]
     legacy_to_keep = row["legacy_part_no"] or row["part_no"]
+    is_eq12 = body.numbering_scheme == "EQ_12"
 
     try:
         with write_tx(st.conn):
-            code, mt, gr, tp, sp, rn = allocate_next_code(
-                st.conn, body.master_code, body.group_code, body.type_code, body.spec_code
-            )
-            _maybe_register_type_code(st.conn, mt, gr, tp, body.type_name, row["standardized_name"], now)
+            if is_eq12:
+                code, mt, gr, tp, sp, rn = allocate_next_eq_code(
+                    st.conn, body.group_code, body.eq_name_code or body.spec_code
+                )
+                new_status = "OFFICIAL_EQ_12"
+                new_scheme = "EQ_12"
+            else:
+                code, mt, gr, tp, sp, rn = allocate_next_code(
+                    st.conn, body.master_code, body.group_code, body.type_code, body.spec_code
+                )
+                _maybe_register_type_code(st.conn, mt, gr, tp, body.type_name, row["standardized_name"], now)
+                new_status = "OFFICIAL_11"
+                new_scheme = "GENERAL_11"
             st.conn.execute(
                 """UPDATE items SET
                     part_no=?, conflict_code=NULL, legacy_part_no=?,
                     master_code=?, group_code=?, type_code=?, spec_code=?, run_no=?,
-                    part_no_status='OFFICIAL_11', needs_erp_export=1, curated_by_user=1,
+                    part_no_status=?, numbering_scheme=?, needs_erp_export=1, curated_by_user=1,
                     part_no_assigned_at=?, origin_pc_id=?, updated_at=?, sync_version=sync_version+1
                    WHERE id=?""",
-                (code, legacy_to_keep, mt, gr, tp, sp, rn, now, st.device_config["origin_pc_id"], now, item_id),
+                (code, legacy_to_keep, mt, gr, tp, sp, rn, new_status, new_scheme, now, st.device_config["origin_pc_id"], now, item_id),
             )
             st.conn.execute(
                 """INSERT INTO item_code_history(id, item_id, old_code, new_code, action, reason, operator_name, pc_id, changed_at)
@@ -499,7 +530,7 @@ def assign_code(request: Request, item_id: str, body: AssignCodeRequest):
                     old_code,
                     code,
                     "RECODE" if old_code else "ASSIGN",
-                    body.reason or "Official 11-char code assigned",
+                    body.reason or ("Official 12-char EQ part code assigned" if is_eq12 else "Official 11-char code assigned"),
                     st.device_config["operator_name"],
                     st.device_config["origin_pc_id"],
                     now,
@@ -527,15 +558,23 @@ def fix_swap(request: Request, item_id: str):
     status, off_part, leg_part, oem_part, _ = classify_raw_part_no(old_short, old_part_raw)
     now = utc_now_iso()
     mt = gr = tp = sp = rn = None
+    scheme = "EQ_12" if status == "OFFICIAL_EQ_12" else "GENERAL_11"
     if off_part:
-        mt, gr, tp, sp, rn = off_part[:2], off_part[2:4], off_part[4:6], off_part[6:9], off_part[9:11]
+        parsed = parse_jnp_code(off_part)
+        mt, gr, tp, sp, rn = (
+            parsed.master_code,
+            parsed.group_code,
+            parsed.type_code,
+            parsed.spec_code,
+            parsed.run_no,
+        )
 
     with write_tx(st.conn):
         st.conn.execute(
             """UPDATE items SET
                 short_name=?, part_no=?, legacy_part_no=?, oem_part_no=?,
                 master_code=?, group_code=?, type_code=?, spec_code=?, run_no=?,
-                part_no_status=?, swapped_short_flag=0,
+                part_no_status=?, numbering_scheme=?, swapped_short_flag=0,
                 needs_erp_export=1, curated_by_user=1,
                 part_no_assigned_at=COALESCE(?, part_no_assigned_at),
                 origin_pc_id=?, updated_at=?, sync_version=sync_version+1
@@ -547,6 +586,7 @@ def fix_swap(request: Request, item_id: str):
                 oem_part,
                 mt, gr, tp, sp, rn,
                 status,
+                scheme,
                 now if off_part else None,
                 st.device_config["origin_pc_id"],
                 now,

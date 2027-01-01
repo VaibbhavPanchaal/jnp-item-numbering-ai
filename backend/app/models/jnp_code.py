@@ -11,6 +11,8 @@ from dataclasses import dataclass
 
 from app.models.jnp_taxonomy import (
     BRAND_NOISE_TOKENS,
+    EQ_PART_BRAND_PREFIXES,
+    EQ_PART_SUB_MAP,
     NONMANUAL_SUGGESTION_MAP,
     OFFICIAL_MASTER_MAP,
     OFFICIAL_PAIR_MAP,
@@ -18,6 +20,7 @@ from app.models.jnp_taxonomy import (
 )
 
 JNP_CODE_REGEX = re.compile(r"^[A-Z]{2}[A-Z]{2}[A-Z0-9]{2}[A-Z0-9]{3}\d{2}$")
+EQ_PART_CODE_REGEX = re.compile(r"^EQ[A-Z]{2}-[A-Z0-9]{5}\d{2}$")
 OEM_PUNCT_REGEX = re.compile(r"[.\-/]")
 
 
@@ -251,10 +254,14 @@ def format_jnp_code(
 
 
 def parse_jnp_code(code: str) -> ParsedJnpCode:
-    """Decode any 11-char JNP-shaped code and report whether it obeys Manual v1.0."""
+    """Decode any 11-char JNP code OR 12-char EQXX-YYYYY## equipment part code."""
     c = (code or "").strip().upper()
+    if EQ_PART_CODE_REGEX.fullmatch(c):
+        return parse_eq_part_code(c)
     if not JNP_CODE_REGEX.fullmatch(c):
-        raise InvalidJnpCodeError(f"'{code}' is not a valid 11-character JNP code.")
+        raise InvalidJnpCodeError(
+            f"'{code}' is not a valid 11-char General code or 12-char EQXX-YYYYY## Equipment Part code."
+        )
     mt, gr, tp, sp, rn = c[:2], c[2:4], c[4:6], c[6:9], c[9:11]
     is_official = (mt, gr) in OFFICIAL_PAIR_MAP
     master_name = OFFICIAL_MASTER_MAP.get(mt, ("UNKNOWN", "#8E8E93", 0))[0]
@@ -283,6 +290,185 @@ def parse_jnp_code(code: str) -> ParsedJnpCode:
     )
 
 
+def validate_eq_sub_code(sub_code: str) -> str:
+    sub = (sub_code or "").upper().strip()
+    if sub not in EQ_PART_SUB_MAP:
+        raise InvalidJnpCodeError(
+            f"Unknown Equipment Part Sub-Code '{sub}'. Must be one of {sorted(EQ_PART_SUB_MAP)}."
+        )
+    return sub
+
+
+def normalize_eq_name_code(raw: str) -> str:
+    """Normalize Part Name Code to exactly 5 uppercase alphanumeric characters.
+
+    Follows Section 2.3B zero-padding rule when brand prefix + abbreviation < 5 chars
+    (e.g., J + TH -> J00TH, J + SCK -> J0SCK, TH + K5 -> THK50).
+    """
+    alnum = re.sub(r"[^A-Z0-9]", "", (raw or "").upper())
+    if not alnum:
+        raise InvalidJnpCodeError("Part Name Code is required (5 uppercase alphanumeric characters).")
+    if len(alnum) == 5:
+        return alnum
+    if len(alnum) > 5:
+        return alnum[:5]
+    # Zero-pad after brand prefix when recognized (TH, J, K, T), otherwise left-pad with 0
+    for pfx in ("TH", "J", "K", "T"):
+        if alnum.startswith(pfx) and len(alnum) > len(pfx):
+            tail = alnum[len(pfx) :]
+            pad = 5 - len(pfx) - len(tail)
+            return f"{pfx}{'0' * pad}{tail}"
+    return alnum.rjust(5, "0")
+
+
+def detect_eq_brand_hint(name_code: str) -> str | None:
+    nc = (name_code or "").upper()
+    if nc.startswith("TH"):
+        return EQ_PART_BRAND_PREFIXES["TH"]
+    if nc.startswith("J"):
+        return EQ_PART_BRAND_PREFIXES["J"]
+    if nc.startswith("K"):
+        return EQ_PART_BRAND_PREFIXES["K"]
+    if nc.startswith("T"):
+        return EQ_PART_BRAND_PREFIXES["T"]
+    return None
+
+
+def format_eq_part_code(sub_code: str, name_code: str, run_no: int | str) -> str:
+    sub = validate_eq_sub_code(sub_code)
+    nc = normalize_eq_name_code(name_code)
+    run_int = int(run_no)
+    if run_int < 1 or run_int > 99:
+        raise SequenceExhaustedError(f"Running number must be 01..99 (got {run_int}) for EQ{sub}-{nc}.")
+    code = f"EQ{sub}-{nc}{run_int:02d}"
+    if not EQ_PART_CODE_REGEX.fullmatch(code):
+        raise InvalidJnpCodeError(f"Generated code '{code}' failed 12-char EQXX-YYYYY## validation.")
+    return code
+
+
+def parse_eq_part_code(code: str) -> ParsedJnpCode:
+    """Decode a 12-char hyphenated Machine & Equipment Part Number (`EQXX-YYYYY##`)."""
+    c = (code or "").strip().upper()
+    if not EQ_PART_CODE_REGEX.fullmatch(c):
+        raise InvalidJnpCodeError(f"'{code}' is not a valid 12-char EQXX-YYYYY## code.")
+    mt, sub, nc, rn = c[:2], c[2:4], c[5:10], c[10:12]
+    is_official = sub in EQ_PART_SUB_MAP
+    notes: list[str] = []
+    if sub == "TH":
+        notes.append("Sub-Code 'TH' (pos 3–4) means TOOTH (not Tata Hitachi).")
+    brand_hint = detect_eq_brand_hint(nc)
+    if nc.startswith("TH"):
+        notes.append("Prefix 'TH' (pos 6–7) indicates brand TATA HITACHI.")
+    elif brand_hint:
+        notes.append(f"Brand prefix indicates {brand_hint}.")
+    if not is_official:
+        notes.append(f"Sub-Code '{sub}' is not in the 16 approved EQ-12 sub-categories.")
+    return ParsedJnpCode(
+        code=c,
+        master_code=mt,
+        group_code=sub,
+        type_code=nc[:2],
+        spec_code=nc,
+        run_no=rn,
+        is_official_manual=is_official,
+        master_name="EQUIPMENT PARTS (EQ-12)",
+        group_name=EQ_PART_SUB_MAP.get(sub, "UNKNOWN EQ SUB-CODE"),
+        note=" ".join(notes),
+    )
+
+
+def _compute_next_eq_run_in_tx(conn: sqlite3.Connection, sub: str, nc: str) -> int:
+    row = conn.execute(
+        "SELECT next_run FROM eq_part_sequences WHERE sub_code=? AND name_code=?",
+        (sub, nc),
+    ).fetchone()
+    seq_next = int(row[0]) if row else 1
+    prefix = f"EQ{sub}-{nc}"
+    used_rows = conn.execute(
+        "SELECT part_no, oem_part_no FROM items WHERE part_no LIKE ? OR oem_part_no LIKE ?",
+        (f"{prefix}%", f"{prefix}%"),
+    ).fetchall()
+    max_existing = 0
+    for p1, p2 in used_rows:
+        for val in (p1, p2):
+            if val and len(val) == 12 and val.startswith(prefix) and val[10:12].isdigit():
+                max_existing = max(max_existing, int(val[10:12]))
+    candidate = max(seq_next, max_existing + 1, 1)
+    if candidate > 99:
+        raise SequenceExhaustedError(f"Sequence exhausted (99/99) for EQ part path {prefix}.")
+    return candidate
+
+
+def preview_next_eq_code(conn: sqlite3.Connection, sub_code: str, name_code: str) -> dict:
+    """Strictly READ-ONLY preview of the next 12-char EQXX-YYYYY## code."""
+    sub = validate_eq_sub_code(sub_code)
+    nc = normalize_eq_name_code(name_code)
+    next_run = _compute_next_eq_run_in_tx(conn, sub, nc)
+    code = format_eq_part_code(sub, nc, next_run)
+    notes: list[str] = []
+    if sub == "TH":
+        notes.append("Sub-Code TH (pos 3–4) = TOOTH")
+    brand_hint = detect_eq_brand_hint(nc)
+    if brand_hint:
+        notes.append(f"Brand hint: {brand_hint}")
+    return {
+        "code": code,
+        "numbering_scheme": "EQ_12",
+        "master_code": "EQ",
+        "group_code": sub,
+        "type_code": nc[:2],
+        "spec_code": nc,
+        "run_no": f"{next_run:02d}",
+        "master_name": "EQUIPMENT PARTS (EQ-12)",
+        "group_name": EQ_PART_SUB_MAP[sub],
+        "brand_hint": brand_hint,
+        "note": " · ".join(notes),
+        "is_new_type": False,
+        "type_name": None,
+        "valid": True,
+    }
+
+
+def allocate_next_eq_code(
+    conn: sqlite3.Connection, sub_code: str, name_code: str
+) -> tuple[str, str, str, str, str, str]:
+    """Atomically allocate the next official 12-char EQXX-YYYYY## code inside write_tx()."""
+    sub = validate_eq_sub_code(sub_code)
+    nc = normalize_eq_name_code(name_code)
+    next_run = _compute_next_eq_run_in_tx(conn, sub, nc)
+    code = format_eq_part_code(sub, nc, next_run)
+    conn.execute(
+        """INSERT INTO eq_part_sequences(sub_code, name_code, next_run)
+           VALUES (?, ?, ?)
+           ON CONFLICT(sub_code, name_code)
+           DO UPDATE SET next_run = excluded.next_run""",
+        (sub, nc, next_run + 1),
+    )
+    return (code, "EQ", sub, nc[:2], nc, f"{next_run:02d}")
+
+
+def resync_eq_sequences(conn: sqlite3.Connection) -> int:
+    """Recompute eq_part_sequences from all active OFFICIAL_EQ_12 codes in items."""
+    rows = conn.execute(
+        "SELECT part_no FROM items WHERE part_no IS NOT NULL AND length(part_no) = 12 AND deleted_at IS NULL"
+    ).fetchall()
+    max_map: dict[tuple[str, str], int] = {}
+    for (pno,) in rows:
+        if pno and EQ_PART_CODE_REGEX.fullmatch(pno):
+            key = (pno[2:4], pno[5:10])
+            run = int(pno[10:12])
+            max_map[key] = max(max_map.get(key, 0), run)
+    for (sub, nc), max_run in max_map.items():
+        conn.execute(
+            """INSERT INTO eq_part_sequences(sub_code, name_code, next_run)
+               VALUES (?, ?, ?)
+               ON CONFLICT(sub_code, name_code)
+               DO UPDATE SET next_run = MAX(eq_part_sequences.next_run, excluded.next_run)""",
+            (sub, nc, max(1, max_run + 1)),
+        )
+    return len(max_map)
+
+
 def classify_raw_part_no(raw_part_no: str, raw_short_name: str = "") -> tuple[str, str | None, str | None, str | None, bool]:
     """Classify an ERP row's part number & short name into orthogonal fields.
 
@@ -292,10 +478,14 @@ def classify_raw_part_no(raw_part_no: str, raw_short_name: str = "") -> tuple[st
     part = (raw_part_no or "").strip().upper()
     short = (raw_short_name or "").strip().upper()
 
-    # Check swapped Short Name <-> Item Part No.
-    swapped = bool(JNP_CODE_REGEX.fullmatch(short) and not JNP_CODE_REGEX.fullmatch(part))
+    is_part_eq12 = bool(EQ_PART_CODE_REGEX.fullmatch(part))
+    is_short_eq12 = bool(EQ_PART_CODE_REGEX.fullmatch(short))
+    is_part_std11 = bool(JNP_CODE_REGEX.fullmatch(part))
+    is_short_std11 = bool(JNP_CODE_REGEX.fullmatch(short))
+
+    # Check swapped Short Name <-> Item Part No. (supports both 11-char and 12-char EQ codes)
+    swapped = bool((is_short_std11 or is_short_eq12) and not (is_part_std11 or is_part_eq12))
     if swapped:
-        # Keep part_no_status reflecting current raw state until user clicks 1-click swap fix
         if not part:
             return ("UNASSIGNED", None, None, None, True)
         if OEM_PUNCT_REGEX.search(part) or part.isdigit():
@@ -305,7 +495,14 @@ def classify_raw_part_no(raw_part_no: str, raw_short_name: str = "") -> tuple[st
     if not part:
         return ("UNASSIGNED", None, None, None, False)
 
-    if JNP_CODE_REGEX.fullmatch(part):
+    # Check 12-char Equipment Part scheme BEFORE OEM_PUNCT_REGEX (hyphenated!)
+    if is_part_eq12:
+        sub = part[2:4]
+        if sub in EQ_PART_SUB_MAP:
+            return ("OFFICIAL_EQ_12", part, None, None, False)
+        return ("LEGACY_NONSTD", None, part, None, False)
+
+    if is_part_std11:
         parsed = parse_jnp_code(part)
         if parsed.is_official_manual:
             return ("OFFICIAL_11", part, None, None, False)

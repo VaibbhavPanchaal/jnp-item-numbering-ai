@@ -1,11 +1,13 @@
 export type RecordStatus = 'ACTIVE' | 'ARCHIVED' | 'MERGED';
 export type PartNoStatus =
   | 'OFFICIAL_11'
+  | 'OFFICIAL_EQ_12'
   | 'UNASSIGNED'
   | 'NONMANUAL_11'
   | 'LEGACY_NONSTD'
   | 'OEM_ONLY'
   | 'SYNC_CONFLICT';
+export type NumberingScheme = 'GENERAL_11' | 'EQ_12';
 export type AgentOutcome =
   | 'FOUND'
   | 'FOUND_UNNUMBERED'
@@ -64,6 +66,7 @@ export interface Item {
   ai_caption: string | null;
   record_status: RecordStatus;
   part_no_status: PartNoStatus;
+  numbering_scheme?: NumberingScheme;
   is_placeholder: boolean;
   swapped_short_flag: boolean;
   needs_rename_note: boolean;
@@ -108,6 +111,7 @@ export interface SearchResult {
 
 export interface CodePreview {
   code: string;
+  numbering_scheme?: NumberingScheme;
   master_code: string;
   group_code: string;
   type_code: string;
@@ -115,9 +119,42 @@ export interface CodePreview {
   run_no: string;
   master_name: string;
   group_name: string;
+  brand_hint?: string | null;
+  note?: string;
   is_new_type: boolean;
   type_name: string | null;
   valid: boolean;
+}
+
+export interface EqSubCategory {
+  sub_code: string;
+  excel_name: string;
+  name: string;
+  item_count: number;
+  ref_count: number;
+}
+
+export interface EqReferenceItem {
+  part_no: string;
+  part_name: string;
+  sub_code: string;
+  name_code: string;
+  run_no: string;
+  ref_status: string;
+  sign_off: string;
+  note: string;
+  in_catalog: boolean;
+  item_id: string | null;
+  erp_id: string | null;
+  catalog_status: string | null;
+}
+
+export interface EqReferenceData {
+  sub_categories: EqSubCategory[];
+  reference_items: EqReferenceItem[];
+  total_reference: number;
+  in_catalog_count: number;
+  missing_count: number;
 }
 
 export interface AnalysisResult {
@@ -308,6 +345,7 @@ export interface HealthData {
     total: number;
     active: number;
     official_11: number;
+    official_eq_12?: number;
     unassigned: number;
     nonmanual_11: number;
     legacy_nonstd: number;

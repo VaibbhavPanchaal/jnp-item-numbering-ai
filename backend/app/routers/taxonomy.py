@@ -4,13 +4,18 @@ import json
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
-from app.db import new_uuid, utc_now_iso, write_tx
+from app.db import new_uuid, upsert_item_fts, utc_now_iso, write_tx
 from app.models.jnp_code import (
+    EQ_PART_CODE_REGEX,
     InvalidJnpCodeError,
     SequenceExhaustedError,
+    normalize_for_match,
     normalize_type_code,
     parse_jnp_code,
     preview_next_code,
+    preview_next_eq_code,
+    resync_eq_sequences,
+    standardize_item_name,
     validate_master_group,
 )
 from app.schemas import EscalationCreateRequest, EscalationResolveRequest, FunctionalConceptRequest, TypeCodeRequest
@@ -76,8 +81,10 @@ def preview_code(
 def decode_code(code: str = Query(..., min_length=1)):
     try:
         p = parse_jnp_code(code)
+        scheme = "EQ_12" if EQ_PART_CODE_REGEX.fullmatch(p.code) else "GENERAL_11"
         return {
             "code": p.code,
+            "numbering_scheme": scheme,
             "master_code": p.master_code,
             "group_code": p.group_code,
             "type_code": p.type_code,
@@ -92,6 +99,128 @@ def decode_code(code: str = Query(..., min_length=1)):
         }
     except InvalidJnpCodeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/taxonomy/eq-preview-code")
+def preview_eq_code(
+    request: Request,
+    sub: str = Query(..., min_length=2, max_length=2),
+    name_code: str = Query(..., min_length=1, max_length=12),
+):
+    conn = request.app.state.ctx.conn
+    try:
+        return preview_next_eq_code(conn, sub, name_code)
+    except (InvalidJnpCodeError, SequenceExhaustedError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/taxonomy/eq-reference")
+def get_eq_reference(request: Request):
+    """Return the 16 EQ-12 sub-categories and 61 reference parts joined against live catalog."""
+    conn = request.app.state.ctx.conn
+    subs = conn.execute("SELECT sub_code, excel_name, name FROM eq_sub_categories ORDER BY sub_code").fetchall()
+    sub_counts = {
+        r["group_code"]: int(r["cnt"])
+        for r in conn.execute(
+            """SELECT group_code, COUNT(*) AS cnt FROM items
+               WHERE deleted_at IS NULL AND record_status='ACTIVE'
+                 AND numbering_scheme='EQ_12' AND part_no_status='OFFICIAL_EQ_12'
+               GROUP BY group_code"""
+        ).fetchall()
+    }
+    catalog_by_part = {
+        str(r["part_no"]).upper(): dict(r)
+        for r in conn.execute(
+            """SELECT id, part_no, erp_id, name, short_name, part_no_status
+               FROM items WHERE deleted_at IS NULL AND part_no IS NOT NULL"""
+        ).fetchall()
+    }
+    refs = conn.execute(
+        "SELECT part_no, part_name, sub_code, name_code, run_no, ref_status, sign_off, note FROM eq_part_reference ORDER BY sub_code, part_no"
+    ).fetchall()
+    ref_out = []
+    missing_count = 0
+    for r in refs:
+        pno = str(r["part_no"]).upper()
+        hit = catalog_by_part.get(pno)
+        if not hit:
+            missing_count += 1
+        ref_out.append({
+            **dict(r),
+            "in_catalog": bool(hit),
+            "item_id": hit["id"] if hit else None,
+            "erp_id": hit["erp_id"] if hit else None,
+            "catalog_status": hit["part_no_status"] if hit else None,
+        })
+    return {
+        "sub_categories": [
+            {
+                "sub_code": s["sub_code"],
+                "excel_name": s["excel_name"],
+                "name": s["name"],
+                "item_count": sub_counts.get(s["sub_code"], 0),
+                "ref_count": sum(1 for r in refs if r["sub_code"] == s["sub_code"]),
+            }
+            for s in subs
+        ],
+        "reference_items": ref_out,
+        "total_reference": len(ref_out),
+        "in_catalog_count": len(ref_out) - missing_count,
+        "missing_count": missing_count,
+    }
+
+
+@router.post("/taxonomy/eq-reference/import-missing")
+def import_missing_eq_reference(request: Request):
+    """Optionally add the missing reference EQ-12 parts into items as PENDING_ADD (no fake ERP IDs)."""
+    st = request.app.state.ctx
+    now = utc_now_iso()
+    imported: list[str] = []
+    with write_tx(st.conn):
+        existing_parts = {
+            str(r[0]).upper()
+            for r in st.conn.execute(
+                "SELECT part_no FROM items WHERE deleted_at IS NULL AND part_no IS NOT NULL"
+            ).fetchall()
+        }
+        refs = st.conn.execute(
+            "SELECT part_no, part_name, sub_code, name_code, run_no, note FROM eq_part_reference ORDER BY part_no"
+        ).fetchall()
+        for r in refs:
+            pno = str(r["part_no"]).upper()
+            if pno in existing_parts:
+                continue
+            iid = new_uuid()
+            std_name = standardize_item_name(r["part_name"])
+            norm_name = normalize_for_match(r["part_name"])
+            sub = str(r["sub_code"]).upper()
+            nc = str(r["name_code"]).upper()
+            rn = str(r["run_no"]).zfill(2)
+            # Respect A4: leave short_name NULL (blank) unless entered by user; no fake erp_id!
+            st.conn.execute(
+                """INSERT INTO items(
+                    id, erp_id, part_no, short_name, name, standardized_name, normalized_name,
+                    master_code, group_code, type_code, spec_code, run_no,
+                    item_group_erp, parent_group_erp, record_status, part_no_status, numbering_scheme,
+                    needs_erp_export, erp_sync_status, erp_checklist_json,
+                    curated_by_user, part_no_assigned_at, origin_pc_id, updated_at, sync_version
+                ) VALUES (?, NULL, ?, NULL, ?, ?, ?, 'EQ', ?, ?, ?, ?, ?, 'EQUIPMENT PARTS', 'ACTIVE', 'OFFICIAL_EQ_12', 'EQ_12', 1, 'PENDING_ADD', '{}', 1, ?, ?, ?, 1)""",
+                (
+                    iid, pno, r["part_name"], std_name, norm_name,
+                    sub, nc[:2], nc, rn, sub, now, st.device_config["origin_pc_id"], now,
+                ),
+            )
+            st.conn.execute(
+                """INSERT INTO item_code_history(id, item_id, old_code, new_code, action, reason, operator_name, pc_id, changed_at)
+                   VALUES (?, ?, NULL, ?, 'EQ12_REF_IMPORT', 'Imported from EQ-12 reference catalog (pending Nway ERP entry)', ?, ?, ?)""",
+                (new_uuid(), iid, pno, st.device_config["operator_name"], st.device_config["origin_pc_id"], now),
+            )
+            upsert_item_fts(st.conn, iid)
+            existing_parts.add(pno)
+            imported.append(pno)
+        if imported:
+            resync_eq_sequences(st.conn)
+    return {"imported_count": len(imported), "imported_part_nos": imported}
 
 
 @router.get("/taxonomy/types")

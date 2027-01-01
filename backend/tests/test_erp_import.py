@@ -14,7 +14,7 @@ SAMPLE_HTML_XLS = """
 <tr><th>Sr</th><th>ERP ID</th><th>Item Name</th><th>Tax Name</th><th>Item Type</th><th>Item Group</th><th>Item Unit</th><th>Short Name</th><th>Item Part No.</th><th>Vat Tax Type</th><th>Excise Tax Type</th><th>HSN Code</th><th>Parent Group</th><th>Purchase A/c</th></tr>
 <tr><td>1</td><td>2795</td><td>UPVC BALL VALVE 1-1/2</td><td>GST 18%</td><td>Material</td><td>PIPE</td><td>NOS</td><td>MTPIBV01501</td><td>BV 015</td><td></td><td></td><td>3917</td><td>MATERIAL</td><td></td></tr>
 <tr><td>2</td><td>100</td><td>OPC 53 GRADE CEMENT</td><td>GST 28%</td><td>Material</td><td>CEMENT</td><td>BAG, MTS</td><td>OPC53</td><td>MTCMOP05301</td><td></td><td></td><td>2523</td><td>MATERIAL</td><td></td></tr>
-<tr><td>3</td><td>101</td><td>CRACK SEAL</td><td>GST 18%</td><td>Material</td><td>PAINT &amp; COATING</td><td>NOS</td><td>CS</td><td>MTPCCS00001</td><td></td><td></td><td>3214</td><td>MATERIAL</td><td></td></tr>
+<tr><td>3</td><td>101</td><td>CRACK SEAL</td><td>GST 18%</td><td>Material</td><td>HARDWARE</td><td>NOS</td><td>CS</td><td>MTHWCS00001</td><td></td><td></td><td>3214</td><td>MATERIAL</td><td></td></tr>
 <tr><td>4</td><td>102</td><td>SEAL KIT</td><td>GST 18%</td><td>Spare</td><td>SPARE &amp; PARTS</td><td>NOS</td><td>SK</td><td>A.444.602.47</td><td></td><td></td><td>8431</td><td>SPARE</td><td></td></tr>
 <tr><td>5</td><td>103</td><td>RUBBER RING</td><td>GST 18%</td><td>Material</td><td>PIPE</td><td>NOS</td><td>RR</td><td></td><td></td><td></td><td>4016</td><td>MATERIAL</td><td></td></tr>
 <tr><td>6</td><td>889</td><td>EDITABLE ITEM NAME</td><td></td><td></td><td>SAND</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
@@ -78,8 +78,8 @@ def test_real_uploaded_item_list619_if_present(tmp_path):
     assert len(recs) == 2499
     prev = analyze_erp_records(recs)
     assert prev["counts"]["UNASSIGNED"] == 1901
-    assert prev["counts"]["OFFICIAL_11"] == 393
-    assert prev["counts"]["NONMANUAL_11"] == 135
-    assert prev["counts"]["OEM_ONLY"] == 60
+    assert prev["counts"]["OFFICIAL_11"] == 525
+    assert prev["counts"]["NONMANUAL_11"] == 3
+    assert prev["counts"]["OEM_ONLY"] == 14
     assert prev["counts"]["SWAPPED_FLAG"] == 3
     assert prev["counts"]["PLACEHOLDER"] == 2

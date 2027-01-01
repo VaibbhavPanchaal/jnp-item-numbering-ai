@@ -6,14 +6,16 @@ Group codes are NEVER independent. Every validation MUST check the composite key
 """
 from __future__ import annotations
 
-# 13 Official Master Categories (Manual §6 & §24)
+# 14 Official Master Categories (Manual v1.0 + Live General Directory)
+# FU is canonical for FUEL (matches live items FULF/FUGS); FC kept as Manual v1.0 alias.
 # (code, name, color_hex, has_subcategories)
 OFFICIAL_MASTERS: list[tuple[str, str, str, int]] = [
     ("AS", "ASSET", "#0071E3", 1),
     ("CH", "CHEMICAL", "#AF52DE", 0),  # Not defined in current JNP master data -> Escalate
     ("EL", "ELECTRICAL", "#FF9F0A", 1),
     ("EQ", "EQUIPMENT", "#FF453A", 1),
-    ("FC", "FUEL", "#FF6B2C", 1),
+    ("FC", "FUEL (LEGACY ALIAS)", "#FF6B2C", 1),
+    ("FU", "FUEL", "#FF6B2C", 1),
     ("LB", "LAB", "#30D158", 1),
     ("MN", "MAINTENANCE", "#64D2FF", 1),
     ("MT", "MATERIAL", "#0A84FF", 1),
@@ -24,7 +26,9 @@ OFFICIAL_MASTERS: list[tuple[str, str, str, int]] = [
     ("VH", "VEHICLE", "#248A3D", 1),
 ]
 
-# 50 Official Dependent Sub-Categories (Manual §6 & §24)
+# 65 Official Dependent Sub-Categories (Manual v1.0 + Live General Directory)
+# Note: EQ-HY (HYVA) and MT-BT (BITUMEN) are canonical for new items; EQ-HV and MT-BM accepted as aliases.
+# Bad Excel template row EQUIPMENT/EQUIPMENT is intentionally excluded.
 # (master_code, group_code, name)
 OFFICIAL_SUB_CATEGORIES: list[tuple[str, str, str]] = [
     # AS — ASSET (4)
@@ -33,23 +37,31 @@ OFFICIAL_SUB_CATEGORIES: list[tuple[str, str, str]] = [
     ("AS", "IT", "IT EQUIPMENT"),
     ("AS", "OF", "OFFICE & CONTAINER"),
     # CH — CHEMICAL (0 defined — escalate per Rule 15)
-    # EL — ELECTRICAL (1)
+    # EL — ELECTRICAL (4)
     ("EL", "CB", "CABLE"),
-    # EQ — EQUIPMENT (13)
+    ("EL", "EA", "ELECTRICAL ACCESSORIES"),
+    ("EL", "EC", "ELECTRONICS"),
+    ("EL", "EE", "ELECTRICAL EQUIPMENT"),
+    # EQ — EQUIPMENT (16: HY canonical, HV alias; VE & WB added from live directory)
     ("EQ", "AR", "AGRO"),
     ("EQ", "BL", "BACK LOADER"),
     ("EQ", "CE", "CONSTRUCTION EQ"),
     ("EQ", "EX", "EXCAVATOR"),
     ("EQ", "GN", "GENERATOR"),
     ("EQ", "HD", "HYDRA"),
+    ("EQ", "HV", "HYVA (ALIAS)"),
     ("EQ", "HY", "HYVA"),
     ("EQ", "PL", "PLANT EQ"),
     ("EQ", "PU", "PUMP"),
     ("EQ", "RR", "ROAD ROLLER"),
     ("EQ", "TN", "TANKER"),
     ("EQ", "TM", "TRANSIT MIXER"),
+    ("EQ", "VE", "VEHICLE"),
+    ("EQ", "WB", "WEIGHBRIDGE"),
     ("EQ", "WT", "WATER TANKER"),
-    # FC — FUEL (2)
+    # FU — FUEL canonical (2) + FC legacy Manual v1.0 alias (2)
+    ("FU", "GS", "GAS"),
+    ("FU", "LF", "LIQUID FUEL"),
     ("FC", "GS", "GAS"),
     ("FC", "LF", "LIQUID FUEL"),
     # LB — LAB (2)
@@ -59,20 +71,27 @@ OFFICIAL_SUB_CATEGORIES: list[tuple[str, str, str]] = [
     ("MN", "LU", "LUBRICANT"),
     ("MN", "LB", "LABOUR & CHARGES"),
     ("MN", "SV", "SERVICE & AMC"),
-    # MT — MATERIAL (10)
+    # MT — MATERIAL (16: BT canonical, BM alias; AM, CO, LB, OS, PC added from live directory)
     ("MT", "AD", "ADHESIVE & SEALANT"),
     ("MT", "AG", "AGGREGATE"),
-    ("MT", "BT", "BITUMIN"),
+    ("MT", "AM", "ADMIXTURE"),
     ("MT", "BK", "BRICKS & BLOCKS"),
+    ("MT", "BM", "BITUMEN (ALIAS)"),
+    ("MT", "BT", "BITUMEN"),
     ("MT", "CM", "CEMENT"),
+    ("MT", "CO", "CONSUMABLES"),
+    ("MT", "LB", "LUBRICANT"),
+    ("MT", "OS", "OFFICE SUPPLIES"),
+    ("MT", "PC", "PAINT & COATING"),
     ("MT", "PI", "PIPE"),
     ("MT", "PR", "PRECAST"),
     ("MT", "RM", "READY MIX & CONCRETE"),
     ("MT", "SA", "SAND"),
     ("MT", "ST", "STEEL"),
-    # ME — MECHANICAL (2)
-    ("ME", "HW", "HARDWARE"),
+    # ME — MECHANICAL (3: MI added from live directory)
     ("ME", "FS", "FASTENER"),
+    ("ME", "HW", "HARDWARE"),
+    ("ME", "MI", "MACHINERY ITEM"),
     # SF — SAFETY (4)
     ("SF", "BC", "BARRICADING"),
     ("SF", "PE", "PPE"),
@@ -99,27 +118,14 @@ OFFICIAL_PAIR_MAP: dict[tuple[str, str], str] = {
     (mt, gr): name for mt, gr, name in OFFICIAL_SUB_CATEGORIES
 }
 
-# Verified non-manual 4-char prefixes spotted in item_list619.xls -> closest Official Manual v1.0 pair
-# Used ONLY as 1-click auto-suggestions in Escalation / Backfill Queue (never registered as new groups!)
+# Remaining genuinely legacy / typo 4-char prefixes not in the approved directory.
+# (EL-EA/EE/EC, EQ-VE/WB, FU-GS/LF, MT-AM/CO/LB/OS/PC, ME-MI are now official!)
 NONMANUAL_GROUP_SUGGESTIONS: list[tuple[str, str, str, str]] = [
-    ("MTPC", "MT", "AD", "Paint & Coating -> closest Material Adhesive/Sealant (verify vs SOP)"),
-    ("MTCO", "ME", "HW", "Consumables -> closest Mechanical Hardware (verify vs SOP)"),
-    ("MTOS", "AS", "OF", "Office Supplies -> closest Asset Office & Container (verify vs SOP)"),
-    ("MTAM", "MT", "AD", "Admixture -> closest Material Adhesive & Sealant (CH undefined in v1.0)"),
-    ("MTHW", "ME", "HW", "Legacy MTHW -> official Mechanical Hardware (ME-HW)"),
-    ("MTLB", "MN", "LU", "Legacy MTLB -> official Maintenance Lubricant (MN-LU)"),
-    ("MEMI", "ME", "HW", "Machinery Item -> closest Mechanical Hardware (verify vs EQ/SP)"),
-    ("ELEA", "EL", "CB", "Electrical Accessories -> closest Electrical Cable/EL-CB (v1.0 only defines CB under EL)"),
-    ("ELEC", "EL", "CB", "Electronics -> closest Electrical EL-CB (verify vs AS-IT)"),
-    ("ELEE", "EL", "CB", "Electrical Equipment -> closest Electrical EL-CB (verify vs EQ-CE)"),
-    ("FULF", "FC", "LF", "Legacy FU prefix -> official Fuel Liquid Fuel (FC-LF)"),
-    ("FUGS", "FC", "GS", "Legacy FU prefix -> official Fuel Gas (FC-GS)"),
+    ("MTHW", "ME", "HW", "Legacy typo MTHW -> official Mechanical Hardware (ME-HW)"),
     ("EQBP", "EQ", "PU", "Boring/Water Pump -> official Equipment Pump (EQ-PU)"),
-    ("EQVE", "VH", "LM", "Legacy EQVE -> closest Vehicle LMV (VH-LM)"),
-    ("EQWB", "EQ", "PL", "Weighbridge -> closest Equipment Plant Eq (EQ-PL)"),
-    ("EQFL", "SP", "HY", "Filter -> closest Spare Hydraulic (SP-HY) / verify"),
-    ("EQTY", "EQ", "CE", "Tyre -> closest Equipment CE (verify vs VH)"),
-    ("EQRA", "SP", "HY", "Radiator -> closest Spare Hydraulic (SP-HY) / verify"),
+    ("EQFL", "SP", "HY", "Non-hyphenated EQFL -> use EQ-12 format EQFL-YYYYY##"),
+    ("EQTY", "EQ", "CE", "Non-hyphenated EQTY -> use EQ-12 format EQTY-YYYYY##"),
+    ("EQRA", "SP", "HY", "Non-hyphenated EQRA -> use EQ-12 format EQRA-YYYYY##"),
 ]
 
 NONMANUAL_SUGGESTION_MAP: dict[str, tuple[str, str, str]] = {
@@ -226,21 +232,21 @@ ERP_GROUP_TO_OFFICIAL: dict[str, tuple[str, str, str]] = {
     "RMC ITEM": ("MT", "RM", ""),
     "READY MIX AND CONCRETE": ("MT", "RM", ""),
     "ADHESIVE & SEALANT": ("MT", "AD", ""),
-    "ADMIXTURE": ("MT", "AD", "CH undefined in Manual v1.0 — verify MT-AD"),
-    "PAINT & COATING": ("MT", "AD", "Non-manual MTPC — closest official MT-AD"),
+    "ADMIXTURE": ("MT", "AM", ""),
+    "PAINT & COATING": ("MT", "PC", ""),
     "SHUTTERING MATERIALS": ("MT", "ST", "Verify MT-ST vs ME-HW"),
     "HARDWARE": ("ME", "HW", ""),
     "FASTENER": ("ME", "FS", ""),
     "MECHANICAL": ("ME", "HW", ""),
-    "MACHINERY ITEM": ("ME", "HW", "Non-manual MEMI — verify ME-HW vs SP-HY"),
-    "SPARE & PARTS": ("SP", "HY", "Verify SP-HY vs ME-HW"),
-    "FILTER": ("SP", "HY", "Verify SP-HY for equipment filter"),
-    "RADIATOR": ("SP", "HY", "Verify SP-HY for equipment radiator"),
+    "MACHINERY ITEM": ("ME", "MI", ""),
+    "SPARE & PARTS": ("SP", "HY", "Verify SP-HY vs EQ-12"),
+    "FILTER": ("SP", "HY", "Consider EQ-12 scheme (EQFL-YYYYY##) for equipment filters"),
+    "RADIATOR": ("SP", "HY", "Consider EQ-12 scheme (EQRA-YYYYY##) for equipment radiators"),
     "HYDRAULIC": ("SP", "HY", ""),
     "CABLE": ("EL", "CB", ""),
-    "ELECTRICAL ACCESSORIES": ("EL", "CB", "Non-manual ELEA — EL only defines CB in v1.0"),
-    "ELECTRONICS": ("EL", "CB", "Non-manual ELEC — verify EL-CB vs AS-IT"),
-    "ELECTRICAL EQUIPMENT": ("EL", "CB", "Non-manual ELEE — verify EL-CB vs EQ-CE"),
+    "ELECTRICAL ACCESSORIES": ("EL", "EA", ""),
+    "ELECTRONICS": ("EL", "EC", ""),
+    "ELECTRICAL EQUIPMENT": ("EL", "EE", ""),
     "TOOL": ("TL", "HT", "Verify HT vs PT vs WT"),
     "HAND TOOL": ("TL", "HT", ""),
     "POWER TOOL": ("TL", "PT", ""),
@@ -252,18 +258,19 @@ ERP_GROUP_TO_OFFICIAL: dict[str, tuple[str, str, str]] = {
     "APPLIANCES": ("AS", "AP", ""),
     "FURNITURE": ("AS", "FN", ""),
     "CONTAINER": ("AS", "OF", ""),
-    "OFFICE SUPPLIES": ("AS", "OF", "Non-manual MTOS — closest official AS-OF"),
-    "OIL & LUBRICANTS": ("MN", "LU", ""),
-    "LUBRICANT": ("MN", "LU", ""),
-    "LIQUID FUEL": ("FC", "LF", ""),
-    "FUEL": ("FC", "LF", ""),
-    "GAS": ("FC", "GS", ""),
+    "OFFICE SUPPLIES": ("MT", "OS", ""),
+    "OIL & LUBRICANTS": ("MT", "LB", ""),
+    "LUBRICANT": ("MT", "LB", ""),
+    "LIQUID FUEL": ("FU", "LF", ""),
+    "FUEL": ("FU", "LF", ""),
+    "GAS": ("FU", "GS", ""),
     "LABORATORY ITEMS": ("LB", "MS", "Verify LB-MS vs LB-TM"),
     "WATER PUMP": ("EQ", "PU", ""),
     "PUMP": ("EQ", "PU", ""),
     "GENERATOR": ("EQ", "GN", ""),
     "HYDRA": ("EQ", "HD", ""),
     "HYVA": ("EQ", "HY", ""),
+    "WEIGHBRIDGE": ("EQ", "WB", ""),
     "CONSTRUCTION EQUIPMENT": ("EQ", "CE", ""),
     "EQUIPMENT": ("EQ", "CE", "Verify specific EQ sub-group"),
     "EXCAVATOR": ("EQ", "EX", ""),
@@ -272,9 +279,9 @@ ERP_GROUP_TO_OFFICIAL: dict[str, tuple[str, str, str]] = {
     "TRANSIT MIXER": ("EQ", "TM", ""),
     "TANKER": ("EQ", "TN", ""),
     "WATER TANKER": ("EQ", "WT", ""),
-    "VEHICLE & MACHINARY": ("VH", "LM", "Verify VH sub-group vs EQ"),
-    "GENERAL ITEMS": ("ME", "HW", "Generic ERP group — verify exact Manual v1.0 group"),
-    "CONSUMABLES": ("ME", "HW", "Non-manual MTCO — verify exact Manual v1.0 group"),
+    "VEHICLE & MACHINARY": ("EQ", "VE", "Verify EQ-VE vs VH"),
+    "GENERAL ITEMS": ("ME", "HW", "Generic ERP group — verify exact sub-group"),
+    "CONSUMABLES": ("MT", "CO", ""),
     "OTHER": ("ME", "HW", "Unclassified ERP group — review before commit"),
 }
 
@@ -513,4 +520,121 @@ FUNCTIONAL_CONCEPTS: list[tuple[str, str, list[str], str, str]] = [
         "TL-HT",
         "Verify material (GI/MS/plastic) and gauge/size.",
     ),
+]
+
+# =============================================================================
+# SEPARATE SCHEME: JNP Machine & Equipment Part Numbering System (`EQXX-YYYYY##`)
+# Format: [MASTER:2=EQ][SUB:2][-][PART_NAME_CODE:5][RUN:2] -> 12 chars total
+# Regex:  ^EQ[A-Z]{2}-[A-Z0-9]{5}\d{2}$
+# =============================================================================
+
+# 16 Official EQ-12 Sub-Category Codes: (sub_code, excel_name, standard_name)
+EQ_PART_SUB_CATEGORIES: list[tuple[str, str, str]] = [
+    ("EN", "ENGINE", "ENGINE"),
+    ("HY", "HYDRULIC", "HYDRAULIC"),
+    ("TR", "TRANSMISSION", "TRANSMISSION"),
+    ("AX", "AXLE", "AXLE"),
+    ("GR", "GEAR", "GEAR"),
+    ("BR", "BREAK", "BRAKE"),
+    ("CL", "COOLANT", "COOLANT"),
+    ("TY", "TYRE", "TYRE"),
+    ("FL", "FILTER", "FILTER"),
+    ("TH", "TOOTH", "TOOTH"),
+    ("SC", "SIDE CUTTER", "SIDE CUTTER"),
+    ("SK", "CUTTER KIT", "CUTTER KIT"),
+    ("BT", "BATTERY", "BATTERY"),
+    ("GS", "GREASE", "GREASE"),
+    ("MN", "MAINTENANCE", "MAINTENANCE"),
+    ("RA", "RADIATOR", "RADIATOR"),
+]
+
+EQ_PART_SUB_MAP: dict[str, str] = {sub: std for sub, _raw, std in EQ_PART_SUB_CATEGORIES}
+
+EQ_PART_BRAND_PREFIXES: dict[str, str] = {
+    "TH": "Tata Hitachi",
+    "J": "JCB",
+    "K": "Komatsu",
+    "T": "Tata (non-Hitachi)",
+}
+
+# Complete 61-part reference catalog from JNP Equipment Part Numbering sheet
+# Tuple: (part_no, part_name, sub_code, name_code, run_no, ref_status, sign_off, note)
+EQ_PART_REFERENCE_CATALOG: list[tuple[str, str, str, str, str, str, str, str]] = [
+    # EN — ENGINE (2)
+    ("EQEN-OIL4001", "15W40 JCB ENGINE OIL #MAX", "EN", "OIL40", "01", "DONE", "", ""),
+    ("EQEN-THHDO01", "TATA HITACHI PREMIUM HD OIL", "EN", "THHDO", "01", "DONE", "", "Short Name mismatch in sheet (TATA-HDOIL vs TH-THHDO01)"),
+    # HY — HYDRAULIC (1)
+    ("EQHY-OIL4601", "JCB ENKLO 46 OIL", "HY", "OIL46", "01", "DONE", "ABHISHEK 05/10/2026", "Source spelling: HYDRULIC"),
+    # TR — TRANSMISSION (1)
+    ("EQTR-OILTR01", "JCB TRANSMISSION OIL PLUS", "TR", "OILTR", "01", "DONE", "ABHISHEK 05/10/2026", ""),
+    # AX — AXLE (1)
+    ("EQAX-OILAX01", "REAR AXLE OIL", "AX", "OILAX", "01", "DONE", "ABHISHEK 05/10/2026", ""),
+    # GR — GEAR (2)
+    ("EQGR-GROIL01", "JCB GEAR OIL", "GR", "GROIL", "01", "DONE", "ABHISHEK 05/10/2026", ""),
+    ("EQGR-THGRO01", "TATA HITACHI GEAR OIL", "GR", "THGRO", "01", "PENDING", "", "Blank status in top log"),
+    # BR — BRAKE (1)
+    ("EQBR-BROIL01", "BRAKE OIL", "BR", "BROIL", "01", "DONE", "ABHISHEK 05/10/2026", "Source spelling: BREAK OIL"),
+    # CL — COOLANT (2)
+    ("EQCL-CLW4001", "JCB COOLANT WATER", "CL", "CLW40", "01", "DONE", "ABHISHEK 05/10/2026", ""),
+    ("EQCL-THCLW01", "TATA HITACHI COOLANT WATER", "CL", "THCLW", "01", "PENDING", "", "Blank status in top log"),
+    # TY — TYRE (4)
+    ("EQTY-N091601", "NEW TYRE 9.00-16", "TY", "N0916", "01", "DONE", "ABHISHEK 05/10/2026", "Source spelling: NEW TYER 9.00-16"),
+    ("EQTY-N142501", "NEW TYRE 14.00-25", "TY", "N1425", "01", "DONE", "ABHISHEK 05/10/2026", ""),
+    ("EQTY-R091601", "REMOULD TYRE 9.00-16", "TY", "R0916", "01", "DONE", "ABHISHEK 05/10/2026", ""),
+    ("EQTY-R142501", "REMOULD TYRE 14.00-25", "TY", "R1425", "01", "DONE", "ABHISHEK 05/10/2026", ""),
+    # FL — FILTER (38)
+    ("EQFL-JFK5001", "JCB FILTER KIT (500HR) Y-12/22", "FL", "JFK50", "01", "DONE", "ABHISHEK 05/10/2026", ""),
+    ("EQFL-JFK5002", "JCB FILTER KIT (500HR) Y-23/24", "FL", "JFK50", "02", "DONE", "ABHISHEK 05/10/2026", ""),
+    ("EQFL-JFK1001", "JCB FILTER KIT (1000HR) Y-12/22", "FL", "JFK10", "01", "DONE", "ABHISHEK 05/10/2026", ""),
+    ("EQFL-JFK1002", "JCB FILTER KIT (1000HR) Y-23/24", "FL", "JFK10", "02", "DONE", "ABHISHEK 05/10/2026", ""),
+    ("EQFL-KFK5001", "KOMATSU FILTER KIT (500HR)", "FL", "KFK50", "01", "DONE", "ABHISHEK 05/10/2026", ""),
+    ("EQFL-KFK1001", "KOMATSU FILTER KIT (1000HR)", "FL", "KFK10", "01", "DONE", "ABHISHEK 05/10/2026", ""),
+    ("EQFL-TFK2501", "TATA FILTER KIT (250HR)", "FL", "TFK25", "01", "GROUPED_ONLY", "", "Grouped block only in Excel"),
+    ("EQFL-TFK5001", "TATA FILTER KIT (500HR)", "FL", "TFK50", "01", "GROUPED_ONLY", "", "Grouped block only in Excel"),
+    ("EQFL-TFK1001", "TATA FILTER KIT (1000HR)", "FL", "TFK10", "01", "GROUPED_ONLY", "", "Grouped block only in Excel"),
+    ("EQFL-THK2501", "TATA HITACHI FILTER KIT (250HR)-01", "FL", "THK25", "01", "DONE", "ABHISHEK 21/10/2026", "Top log only in Excel"),
+    ("EQFL-THK5001", "TATA HITACHI FILTER KIT (500HR)-01", "FL", "THK50", "01", "DONE", "ABHISHEK 21/10/2026", ""),
+    ("EQFL-THK1001", "TATA HITACHI FILTER KIT (1000HR)-01", "FL", "THK10", "01", "DONE", "ABHISHEK 21/10/2026", ""),
+    ("EQFL-THK1501", "TATA HITACHI FILTER KIT (1500HR)-01", "FL", "THK15", "01", "DONE", "ABHISHEK 21/10/2026", ""),
+    ("EQFL-THEOF01", "TATA HITACHI ENGINE OIL FILTER-01", "FL", "THEOF", "01", "DIFFERENT", "ABHISHEK 21/10/2026", "Flagged Different in sheet — verify physical/ERP spec"),
+    ("EQFL-THFUE01", "TATA HITACHI FUEL FILTER-01", "FL", "THFUE", "01", "DIFFERENT", "ABHISHEK 21/10/2026", "Flagged Different in sheet — verify physical/ERP spec"),
+    ("EQFL-THFWS01", "TATA HITACHI FUEL WATER SEPARATOR-01", "FL", "THFWS", "01", "DONE", "ABHISHEK 21/10/2026", ""),
+    ("EQFL-THFST01", "TATA HITACHI FUEL STRAINER-01", "FL", "THFST", "01", "DONE", "ABHISHEK 21/10/2026", ""),
+    ("EQFL-THAFI01", "TATA HITACHI AIR FILTER INNER-01", "FL", "THAFI", "01", "DONE", "ABHISHEK 21/10/2026", ""),
+    ("EQFL-THAFO01", "TATA HITACHI AIR FILTER OUTER-01", "FL", "THAFO", "01", "DONE", "ABHISHEK 21/10/2026", ""),
+    ("EQFL-THACF01", "TATA HITACHI AC FILTER-01", "FL", "THACF", "01", "DONE", "ABHISHEK 21/10/2026", ""),
+    ("EQFL-THHPF01", "TATA HITACHI HYD PILOT FILTER-01", "FL", "THHPF", "01", "DONE", "ABHISHEK 21/10/2026", ""),
+    ("EQFL-THHRF01", "TATA HITACHI HYD RETURN FILTER-01", "FL", "THHRF", "01", "DONE", "ABHISHEK 21/10/2026", ""),
+    ("EQFL-THHSF01", "TATA HITACHI HYD SUCTION FILTER-01", "FL", "THHSF", "01", "DONE", "ABHISHEK 21/10/2026", ""),
+    ("EQFL-THHBR01", "TATA HITACHI HYD BREATHER-01", "FL", "THHBR", "01", "DONE", "ABHISHEK 21/10/2026", ""),
+    ("EQFL-THK5002", "TATA HITACHI FILTER KIT (500HR)-02", "FL", "THK50", "02", "DONE", "ABHISHEK 21/10/2026", ""),
+    ("EQFL-THK1002", "TATA HITACHI FILTER KIT (1000HR)-02", "FL", "THK10", "02", "DONE", "ABHISHEK 21/10/2026", ""),
+    ("EQFL-THK1502", "TATA HITACHI FILTER KIT (1500HR)-02", "FL", "THK15", "02", "DONE", "ABHISHEK 21/10/2026", ""),
+    ("EQFL-THEOF02", "TATA HITACHI ENGINE OIL FILTER-02", "FL", "THEOF", "02", "DONE", "ABHISHEK 21/10/2026", ""),
+    ("EQFL-THFUE02", "TATA HITACHI FUEL FILTER-02", "FL", "THFUE", "02", "DONE", "ABHISHEK 21/10/2026", ""),
+    ("EQFL-THFWS02", "TATA HITACHI FUEL WATER SEPARATOR-02", "FL", "THFWS", "02", "DONE", "ABHISHEK 21/10/2026", ""),
+    ("EQFL-THFST02", "TATA HITACHI FUEL STRAINER-02", "FL", "THFST", "02", "GROUPED_ONLY", "", "Grouped block only in Excel"),
+    ("EQFL-THAFI02", "TATA HITACHI AIR FILTER INNER-02", "FL", "THAFI", "02", "GROUPED_ONLY", "", "Grouped block only in Excel"),
+    ("EQFL-THAFO02", "TATA HITACHI AIR FILTER OUTER-02", "FL", "THAFO", "02", "GROUPED_ONLY", "", "Grouped block only in Excel"),
+    ("EQFL-THACF02", "TATA HITACHI AC FILTER-02", "FL", "THACF", "02", "GROUPED_ONLY", "", "Grouped block only in Excel"),
+    ("EQFL-THHPF02", "TATA HITACHI HYD PILOT FILTER-02", "FL", "THHPF", "02", "GROUPED_ONLY", "", "Grouped block only in Excel"),
+    ("EQFL-THHRF02", "TATA HITACHI HYD RETURN FILTER-02", "FL", "THHRF", "02", "GROUPED_ONLY", "", "Source typo: -N02"),
+    ("EQFL-THHSF02", "TATA HITACHI HYD SUCTION FILTER-02", "FL", "THHSF", "02", "GROUPED_ONLY", "", "Grouped block only in Excel"),
+    ("EQFL-THHBR02", "TATA HITACHI HYD BREATHER-02", "FL", "THHBR", "02", "GROUPED_ONLY", "", "Grouped block only in Excel"),
+    # TH — TOOTH (1)
+    ("EQTH-J00TH01", "JCB TOOTH", "TH", "J00TH", "01", "PENDING", "", "TH in pos 3-4 means TOOTH (not Tata Hitachi)"),
+    # SC — SIDE CUTTER (1)
+    ("EQSC-J00SC01", "JCB SIDE CUTTER", "SC", "J00SC", "01", "PENDING", "", "Blank status in top log"),
+    # SK — CUTTER KIT (1)
+    ("EQSK-J0SCK01", "JCB CUTTER KIT", "SK", "J0SCK", "01", "PENDING", "", "Blank status in top log"),
+    # BT — BATTERY (1)
+    ("EQBT-130AP01", "BATTERY 130AMP", "BT", "130AP", "01", "DONE", "ABHISHEK 05/10/2026", ""),
+    # GS — GREASE (2)
+    ("EQGS-THSBG01", "TATA HITACHI SWING BEARING GREASE-01", "GS", "THSBG", "01", "DONE", "ABHISHEK 21/10/2026", "Source spelling: BREARING"),
+    ("EQGS-THSBG02", "TATA HITACHI SWING BEARING GREASE-02", "GS", "THSBG", "02", "GROUPED_ONLY", "", "Source spelling: BREARING; grouped block only"),
+    # MN — MAINTENANCE (2)
+    ("EQMN-THRAD01", "TATA HITACHI RADIWASH-01", "MN", "THRAD", "01", "DONE", "ABHISHEK 21/10/2026", ""),
+    ("EQMN-THRAD02", "TATA HITACHI RADIWASH-02", "MN", "THRAD", "02", "GROUPED_ONLY", "", "Grouped block only in Excel"),
+    # RA — RADIATOR (1)
+    ("EQRA-THR2101", "TATA HITACHI 210 SUPER RADIATOR", "RA", "THR21", "01", "DONE", "ABHISHEK 26/12/2026", ""),
 ]

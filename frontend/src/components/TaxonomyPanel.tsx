@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { api } from '../api/client';
-import type { CatalogFilterPreset, FunctionalConcept, MasterCategory, TaxonomyFacets } from '../types';
+import type { CatalogFilterPreset, EqReferenceData, FunctionalConcept, MasterCategory, TaxonomyFacets } from '../types';
 import { CodeAnatomyBadge } from './CodeAnatomyBadge';
 
 interface Props {
@@ -16,6 +16,9 @@ export function TaxonomyPanel({ masters, onFilterCatalog, onCopy, onChanged }: P
   const [decoded, setDecoded] = useState<Record<string, unknown> | null>(null);
   const [decodeErr, setDecodeErr] = useState('');
   const [facets, setFacets] = useState<TaxonomyFacets | null>(null);
+  const [eqRef, setEqRef] = useState<EqReferenceData | null>(null);
+  const [eqSubFilter, setEqSubFilter] = useState('');
+  const [eqBusy, setEqBusy] = useState(false);
   const [erpQuery, setErpQuery] = useState('');
   const [concepts, setConcepts] = useState<FunctionalConcept[]>([]);
   const [cCode, setCCode] = useState('');
@@ -29,16 +32,18 @@ export function TaxonomyPanel({ masters, onFilterCatalog, onCopy, onChanged }: P
   const [extMap, setExtMap] = useState<{ legacy_prefix: string; suggested_master: string; suggested_group: string; note: string }[]>([]);
 
   async function loadExtras() {
-    const [tax, fac, esc, con] = await Promise.all([
+    const [tax, fac, esc, con, eqr] = await Promise.all([
       api.taxonomy(),
       api.taxonomyFacets({ record_status: 'ACTIVE' }),
       api.listEscalations(),
       api.listConcepts(),
+      api.eqReference(),
     ]);
     setExtMap(tax.nonmanual_suggestions);
     setFacets(fac);
     setEscalations(esc);
     setConcepts(con);
+    setEqRef(eqr);
   }
 
   useEffect(() => {
@@ -85,14 +90,21 @@ export function TaxonomyPanel({ masters, onFilterCatalog, onCopy, onChanged }: P
   return (
     <div className="stack">
       <section className="glass-card stack">
-        <h2 style={{ margin: 0, fontSize: 18 }}>Part Number Decoder (Manual §8)</h2>
+        <div className="between">
+          <h2 style={{ margin: 0, fontSize: 18 }}>Part Number Decoder (General 11-Char &amp; Equipment EQ-12)</h2>
+          <div className="row" style={{ gap: 6 }}>
+            <button className="btn btn-sm" onClick={() => setDecodeInput('MTCMOP05301')}>Sample: General</button>
+            <button className="btn btn-sm" onClick={() => setDecodeInput('EQFL-JFK5002')}>Sample: EQ-12</button>
+            <button className="btn btn-sm" onClick={() => setDecodeInput('EQTH-J00TH01')}>Sample: TH Tooth</button>
+          </div>
+        </div>
         <div className="row">
           <input
             className="input mono"
             style={{ maxWidth: 260 }}
             value={decodeInput}
             onChange={(e) => setDecodeInput(e.target.value.toUpperCase())}
-            placeholder="e.g. MTCMOP05301"
+            placeholder="e.g. MTCMOP05301 or EQFL-JFK5002"
           />
           <button className="btn btn-primary" onClick={runDecode}>Decode</button>
           {decoded && <CodeAnatomyBadge code={String(decoded.code)} onCopy={onCopy} />}
@@ -101,21 +113,131 @@ export function TaxonomyPanel({ masters, onFilterCatalog, onCopy, onChanged }: P
         {decoded && (
           <div className="row text-xs">
             <span className={`chip ${decoded.is_official_manual ? 'ok' : 'warn'}`}>
-              {decoded.is_official_manual ? 'OFFICIAL MANUAL v1.0' : 'NON-MANUAL / LEGACY'}
+              {decoded.is_official_manual
+                ? decoded.numbering_scheme === 'EQ_12'
+                  ? 'OFFICIAL EQ-12 (EQUIPMENT PARTS)'
+                  : 'OFFICIAL MANUAL v1.0'
+                : 'NON-MANUAL / LEGACY'}
             </span>
             <span className="chip">Master: {String(decoded.master_code)} ({String(decoded.master_name)})</span>
             <span className="chip">Sub-Category: {String(decoded.group_code)} ({String(decoded.group_name)})</span>
-            <span className="chip">Type: {String(decoded.type_code)}</span>
-            <span className="chip">Spec: {String(decoded.spec_code)}</span>
+            {decoded.numbering_scheme === 'EQ_12' ? (
+              <span className="chip">Name Code (6–10): {String(decoded.spec_code)}</span>
+            ) : (
+              <>
+                <span className="chip">Type: {String(decoded.type_code)}</span>
+                <span className="chip">Spec: {String(decoded.spec_code)}</span>
+              </>
+            )}
             <span className="chip">Run: {String(decoded.run_no)}</span>
             {Boolean(decoded.note) && <span className="chip warn">{String(decoded.note)}</span>}
           </div>
         )}
       </section>
 
+      {eqRef && (
+        <section className="glass-card stack">
+          <div className="between">
+            <div>
+              <h2 style={{ margin: 0, fontSize: 18 }}>
+                Machine &amp; Equipment Parts Scheme (<span className="mono">EQXX-YYYYY##</span>, 12-Char)
+              </h2>
+              <div className="text-xs muted">
+                16 approved sub-categories · {eqRef.in_catalog_count}/{eqRef.total_reference} reference parts in catalog
+                {eqRef.missing_count > 0 ? ` · ${eqRef.missing_count} missing from ERP catalog` : ''}
+              </div>
+            </div>
+            <div className="row">
+              <button
+                className="btn btn-sm"
+                onClick={() => onFilterCatalog({ partNoStatus: 'OFFICIAL_EQ_12' })}
+              >
+                View All EQ Parts in Catalog
+              </button>
+              {eqRef.missing_count > 0 && (
+                <button
+                  className="btn btn-primary btn-sm"
+                  disabled={eqBusy}
+                  onClick={async () => {
+                    setEqBusy(true);
+                    try {
+                      const res = await api.importMissingEqReference();
+                      await loadExtras();
+                      onChanged(`Imported ${res.imported_count} missing EQ-12 reference part(s) (Pending Nway ERP)`);
+                    } catch (e) {
+                      onChanged(e instanceof Error ? e.message : 'Failed to import missing EQ parts');
+                    } finally {
+                      setEqBusy(false);
+                    }
+                  }}
+                >
+                  <Plus size={13} /> {eqBusy ? 'Importing…' : `Import Missing (${eqRef.missing_count}) to ERP Checklist`}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="row" style={{ gap: 6 }}>
+            <button
+              className={`chip ${eqSubFilter === '' ? 'info' : ''}`}
+              style={{ cursor: 'pointer', border: 'none' }}
+              onClick={() => setEqSubFilter('')}
+            >
+              All ({eqRef.total_reference})
+            </button>
+            {eqRef.sub_categories.map((s) => (
+              <button
+                key={s.sub_code}
+                className={`chip ${eqSubFilter === s.sub_code ? 'info' : ''}`}
+                style={{ cursor: 'pointer', border: 'none' }}
+                title={s.excel_name !== s.name ? `Excel spelling: ${s.excel_name}` : s.name}
+                onClick={() => setEqSubFilter(eqSubFilter === s.sub_code ? '' : s.sub_code)}
+              >
+                {s.sub_code} · {s.name} ({s.item_count}/{s.ref_count})
+              </button>
+            ))}
+          </div>
+
+          <div className="table-wrap" style={{ maxHeight: 320, overflowY: 'auto' }}>
+            <table>
+              <thead>
+                <tr><th>Part Number</th><th>Part Name</th><th>Sub</th><th>Catalog</th><th>Status / Notes</th></tr>
+              </thead>
+              <tbody>
+                {eqRef.reference_items
+                  .filter((r) => !eqSubFilter || r.sub_code === eqSubFilter)
+                  .map((r) => (
+                    <tr key={r.part_no}>
+                      <td><CodeAnatomyBadge code={r.part_no} compact onCopy={onCopy} /></td>
+                      <td>{r.part_name}</td>
+                      <td className="mono">{r.sub_code}</td>
+                      <td>
+                        {r.in_catalog ? (
+                          <span className="chip ok">{r.erp_id ? `ERP #${r.erp_id}` : 'IN CATALOG (PENDING ERP)'}</span>
+                        ) : (
+                          <span className="chip warn">MISSING</span>
+                        )}
+                      </td>
+                      <td className="text-xs muted">
+                        <span className="chip" style={{ marginRight: 6 }}>{r.ref_status}</span>
+                        {r.note}
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="text-xs muted">
+            Note: <b>TH</b> in positions 3–4 means <b>TOOTH</b> (e.g., <span className="mono">EQTH-J00TH01</span>); <b>TH</b> in positions 6–7 means <b>TATA HITACHI</b> (e.g., <span className="mono">EQFL-THK5001</span>). Optional import leaves ERP ID and Short Name blank and queues items in the Nway ERP Checklist.
+          </div>
+        </section>
+      )}
+
       <section className="glass-card stack">
         <div className="between">
-          <h2 style={{ margin: 0, fontSize: 18 }}>Official JNP Taxonomy (13 Masters × 50 Approved Sub-Categories)</h2>
+          <h2 style={{ margin: 0, fontSize: 18 }}>
+            Official JNP Taxonomy ({masters.length} Masters × {masters.reduce((s, m) => s + m.groups.length, 0)} Approved Sub-Categories)
+          </h2>
           <span className="chip info">Shows Official + ERP-suggested counts</span>
         </div>
         <div className="bento-grid">

@@ -20,24 +20,47 @@ from PIL import Image
 logger = logging.getLogger(__name__)
 
 EXTRACT_SYSTEM_PROMPT = """You are the perception & classification assistant for JNP Megastructures Limited (construction, civil, infrastructure ERP).
-Analyze the item description and/or photo(s). Return ONLY valid JSON with these exact keys (no markdown fences):
+Analyze the item description and/or photo(s). NEVER emit a final part number. Return ONLY valid JSON with these exact keys (no markdown fences):
+
+Schemes:
+1. GENERAL_11 (default, 11-char no hyphen): all general items, materials, electrical, tools, safety, assets, lab, fuel, maintenance, mechanical, and whole machines.
+   Approved Masters -> Sub-Codes (FU canonical for Fuel, FC legacy alias; CH undefined -> leave group empty; BT/HY canonical over BM/HV):
+   - AS(Asset): AP,FN,IT,OF
+   - CH(Chemical): none (escalate)
+   - EL(Electrical): CB(Cable),EA(Accessories),EC(Electronics),EE(Equipment)
+   - EQ(Whole Equipment): AR,BL,CE,EX,GN,HD,HY(Hyva),PL,PU,RR,TN,TM,VE,WB,WT (HV alias for HY)
+   - FU(Fuel): GS,LF (FC legacy alias: GS,LF)
+   - LB(Lab): MS,TM
+   - MN(Maintenance): LB(Labour),LU(Lubricant),SV(Service/AMC)
+   - MT(Material): AD,AG,AM(Admixture),BK,BT(Bitumen),CM,CO(Consumables),LB(Lubricant),OS(Office Supplies),PC(Paint/Coating),PI,PR,RM,SA,ST (BM alias for BT)
+   - ME(Mechanical): FS(Fastener),HW(Hardware),MI(Machinery Item)
+   - SF(Safety): BC,FF,PE,SG
+   - SP(Spare): HY
+   - TL(Tool): HT,PT,WT
+   - VH(Vehicle): LM,PK,ST,TC,TL
+2. EQ_12 (12-char hyphenated EQXX-YYYYY##): machine/equipment spare parts, filter kits, oils, coolants, tyres, teeth, side cutters, batteries, grease, maintenance, radiators.
+   Master is always EQ. Sub-Codes: EN,HY,TR,AX,GR,BR,CL,TY,FL,TH(Tooth),SC(Side Cutter),SK(Cutter Kit),BT(Battery),GS(Grease),MN,RA(Radiator).
+   Brand prefixes for 5-char eq_name_code (zero-padded, e.g. J+TH -> J00TH): TH=Tata Hitachi, J=JCB, K=Komatsu, T=Tata. Note: TH in sub-code means TOOTH; TH in eq_name_code means TATA HITACHI.
+
 {
   "raw_name": "short descriptive UPPERCASE item name",
   "standardized_name": "clean UPPERCASE name without supplier/brand noise if avoidable",
   "brand": "brand name or empty string",
   "oem_part_no": "stamped/printed OEM part number or empty string",
   "size": "size/diameter/length (e.g. 16 MM, 1/2 INCH, 1200 MM) or empty string",
-  "grade": "grade (e.g. 53 GRADE, M30, NP4) or empty string",
+  "grade": "grade (e.g. 53 GRADE, M30, NP4, 15W40) or empty string",
   "model": "machine model (e.g. PC210, 3DX, EX210) or empty string",
   "material": "material (e.g. UPVC, DI, MS, GI, SS) or empty string",
   "ocr_text": "verbatim text read from labels/stamps/boxes or empty string",
   "visual_caption": "concise 1-sentence physical description",
   "functional_purpose": "plain-English description of what this item does / where it is used (e.g. Vehicle GPS tracking telematics device)",
   "search_aliases": ["3 to 6 alternative common names/terms people use for this same item"],
-  "suggested_master": "one of AS,CH,EL,EQ,FC,LB,MN,MT,ME,SF,SP,TL,VH",
-  "suggested_group": "approved 2-letter dependent group under suggested_master, or empty string if CH/unsure",
+  "numbering_scheme": "GENERAL_11 or EQ_12",
+  "suggested_master": "one of AS,CH,EL,EQ,FU,LB,MN,MT,ME,SF,SP,TL,VH (always EQ for EQ_12)",
+  "suggested_group": "approved 2-letter sub-code under suggested_master (or 16 EQ_12 sub-codes when EQ_12), or empty string if CH/unsure",
   "suggested_type": "2-letter uppercase item type hint",
-  "suggested_spec": "3-char uppercase spec hint (000 if none)"
+  "suggested_spec": "3-char uppercase spec hint for GENERAL_11 (000 if none)",
+  "eq_name_code": "5-char uppercase alphanumeric code hint for EQ_12 (empty string for GENERAL_11)"
 }"""
 
 

@@ -52,14 +52,21 @@ def test_rejects_ch_and_nonmanual_group():
     with pytest.raises(InvalidJnpCodeError):
         format_jnp_code("CH", "AD", "GN", "000", 1)
     with pytest.raises(InvalidJnpCodeError):
-        format_jnp_code("MT", "PC", "CS", "000", 1)  # Paint non-manual
+        format_jnp_code("MT", "HW", "NB", "000", 1)  # Legacy typo MTHW instead of MEHW
     with pytest.raises(InvalidJnpCodeError):
-        format_jnp_code("FU", "LF", "DI", "000", 1)  # Legacy FU instead of FC
+        format_jnp_code("EQ", "BP", "WP", "000", 1)  # Unapproved EQBP prefix
 
-    # Decoding non-manual returns suggestion instead of throwing
-    dec = parse_jnp_code("MTPCCS00001")
+    # Newly approved live General directory prefixes & aliases validate cleanly
+    assert format_jnp_code("MT", "PC", "CS", "000", 1) == "MTPCCS00001"
+    assert format_jnp_code("FU", "LF", "DI", "000", 1) == "FULFDI00001"
+    assert format_jnp_code("FC", "LF", "DI", "000", 1) == "FCLFDI00001"
+    assert format_jnp_code("MT", "BM", "VG", "030", 1) == "MTBMVG03001"
+    assert format_jnp_code("EQ", "HV", "SI", "283", 1) == "EQHVSI28301"
+
+    # Decoding unapproved legacy prefix returns suggestion instead of throwing
+    dec = parse_jnp_code("MTHWNB00001")
     assert dec.is_official_manual is False
-    assert (dec.suggested_master, dec.suggested_group) == ("MT", "AD")
+    assert (dec.suggested_master, dec.suggested_group) == ("ME", "HW")
 
 
 def test_preview_readonly_and_20_thread_concurrency(tmp_path):

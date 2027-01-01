@@ -7,12 +7,14 @@ from pydantic import BaseModel, Field
 RecordStatus = Literal["ACTIVE", "ARCHIVED", "MERGED"]
 PartNoStatus = Literal[
     "OFFICIAL_11",
+    "OFFICIAL_EQ_12",
     "UNASSIGNED",
     "NONMANUAL_11",
     "LEGACY_NONSTD",
     "OEM_ONLY",
     "SYNC_CONFLICT",
 ]
+NumberingScheme = Literal["GENERAL_11", "EQ_12"]
 AgentOutcome = Literal[
     "FOUND",
     "FOUND_UNNUMBERED",
@@ -62,6 +64,7 @@ class ItemOut(BaseModel):
     ai_caption: str | None = None
     record_status: RecordStatus
     part_no_status: PartNoStatus
+    numbering_scheme: NumberingScheme = "GENERAL_11"
     is_placeholder: bool = False
     swapped_short_flag: bool = False
     needs_rename_note: bool = False
@@ -79,10 +82,12 @@ class ItemOut(BaseModel):
 
 class ItemCreateRequest(BaseModel):
     name: str = Field(min_length=2, max_length=300)
-    master_code: str = Field(min_length=2, max_length=2)
+    numbering_scheme: NumberingScheme = "GENERAL_11"
+    master_code: str = Field(default="EQ", min_length=2, max_length=2)
     group_code: str = Field(min_length=2, max_length=2)
-    type_code: str = Field(min_length=2, max_length=2)
+    type_code: str = Field(default="GN", min_length=1, max_length=6)
     spec_code: str = Field(default="000", max_length=12)
+    eq_name_code: str | None = Field(default=None, max_length=12)
     type_name: str | None = None
     short_name: str | None = None
     erp_id: str | None = None
@@ -129,10 +134,12 @@ class ItemUpdateRequest(BaseModel):
 
 
 class AssignCodeRequest(BaseModel):
-    master_code: str = Field(min_length=2, max_length=2)
+    numbering_scheme: NumberingScheme = "GENERAL_11"
+    master_code: str = Field(default="EQ", min_length=2, max_length=2)
     group_code: str = Field(min_length=2, max_length=2)
-    type_code: str = Field(min_length=2, max_length=2)
+    type_code: str = Field(default="GN", min_length=1, max_length=6)
     spec_code: str = Field(default="000", max_length=12)
+    eq_name_code: str | None = Field(default=None, max_length=12)
     type_name: str | None = None
     allow_recode: bool = False
     reason: str | None = None

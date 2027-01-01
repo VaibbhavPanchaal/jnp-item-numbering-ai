@@ -324,9 +324,13 @@ export default function App() {
                 className="glass-card kpi-card"
                 onClick={() => { setCatalogFilter({ partNoStatus: 'OFFICIAL_11' }); setTab('catalog'); }}
               >
-                <div className="kpi-label">Official 11-Char</div>
-                <div className="kpi-value" style={{ color: 'var(--success)' }}>{(stats?.official_11 ?? 0).toLocaleString()}</div>
-                <div className="kpi-sub">Manual v1.0 compliant</div>
+                <div className="kpi-label">Official Coded</div>
+                <div className="kpi-value" style={{ color: 'var(--success)' }}>
+                  {((stats?.official_11 ?? 0) + (stats?.official_eq_12 ?? 0)).toLocaleString()}
+                </div>
+                <div className="kpi-sub">
+                  {stats?.official_11 ?? 0} general (11) · {stats?.official_eq_12 ?? 0} EQ parts (12)
+                </div>
               </button>
               <button
                 className="glass-card kpi-card"

@@ -3,6 +3,7 @@ import type {
   BackupSnapshot,
   CodePreview,
   DeviceConfig,
+  EqReferenceData,
   FunctionalConcept,
   HealthData,
   Item,
@@ -227,6 +228,15 @@ export const api = {
     request<CodePreview>(
       `/api/taxonomy/preview-code?mt=${encodeURIComponent(mt)}&gr=${encodeURIComponent(gr)}&tp=${encodeURIComponent(tp)}&spec=${encodeURIComponent(spec || '000')}`
     ),
+  eqPreviewCode: (sub: string, nameCode: string) =>
+    request<CodePreview>(
+      `/api/taxonomy/eq-preview-code?sub=${encodeURIComponent(sub)}&name_code=${encodeURIComponent(nameCode)}`
+    ),
+  eqReference: () => request<EqReferenceData>('/api/taxonomy/eq-reference'),
+  importMissingEqReference: () =>
+    request<{ imported_count: number; imported_part_nos: string[] }>('/api/taxonomy/eq-reference/import-missing', {
+      method: 'POST',
+    }),
   decodeCode: (code: string) =>
     request<Record<string, unknown>>(`/api/taxonomy/decode?code=${encodeURIComponent(code)}`),
   listTypes: (mt?: string, gr?: string) => {

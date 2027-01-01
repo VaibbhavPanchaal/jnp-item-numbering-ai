@@ -69,6 +69,7 @@ def _build_item_dict(
         "ai_caption": row["ai_caption"],
         "record_status": row["record_status"],
         "part_no_status": row["part_no_status"],
+        "numbering_scheme": row["numbering_scheme"] if "numbering_scheme" in row.keys() else "GENERAL_11",
         "is_placeholder": bool(row["is_placeholder"]),
         "swapped_short_flag": bool(row["swapped_short_flag"]),
         "needs_rename_note": bool(row["needs_rename_note"]),

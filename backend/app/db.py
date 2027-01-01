@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Iterator
 
 from app.models.jnp_taxonomy import (
+    EQ_PART_REFERENCE_CATALOG,
+    EQ_PART_SUB_CATEGORIES,
     FUNCTIONAL_CONCEPTS,
     NONMANUAL_GROUP_SUGGESTIONS,
     OFFICIAL_MASTERS,
@@ -25,7 +27,7 @@ from app.models.jnp_taxonomy import (
 # the same Nway ERP export produce identical items.id PKs!
 JNP_UUID_NAMESPACE = uuid.UUID("7f3b9a20-4c11-4f88-9b7a-100100100100")
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 5
 VEC_DIM = 768
 
 _WRITE_LOCK = threading.RLock()
@@ -239,6 +241,30 @@ CREATE TABLE IF NOT EXISTS sub_categories (
     FOREIGN KEY (master_code) REFERENCES master_categories(code)
 );
 
+CREATE TABLE IF NOT EXISTS eq_sub_categories (
+    sub_code TEXT PRIMARY KEY,
+    excel_name TEXT NOT NULL,
+    name TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS eq_part_sequences (
+    sub_code TEXT NOT NULL,
+    name_code TEXT NOT NULL,
+    next_run INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (sub_code, name_code)
+);
+
+CREATE TABLE IF NOT EXISTS eq_part_reference (
+    part_no TEXT PRIMARY KEY,
+    part_name TEXT NOT NULL,
+    sub_code TEXT NOT NULL,
+    name_code TEXT NOT NULL,
+    run_no TEXT NOT NULL,
+    ref_status TEXT NOT NULL DEFAULT 'DONE',
+    sign_off TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS nonmanual_group_map (
     legacy_prefix TEXT PRIMARY KEY,
     suggested_master TEXT NOT NULL,
@@ -321,7 +347,8 @@ CREATE TABLE IF NOT EXISTS items (
     attributes_json TEXT NOT NULL DEFAULT '{}',
     ai_caption TEXT,
     record_status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK(record_status IN ('ACTIVE', 'ARCHIVED', 'MERGED')),
-    part_no_status TEXT NOT NULL DEFAULT 'UNASSIGNED' CHECK(part_no_status IN ('OFFICIAL_11', 'UNASSIGNED', 'NONMANUAL_11', 'LEGACY_NONSTD', 'OEM_ONLY', 'SYNC_CONFLICT')),
+    part_no_status TEXT NOT NULL DEFAULT 'UNASSIGNED' CHECK(part_no_status IN ('OFFICIAL_11', 'OFFICIAL_EQ_12', 'UNASSIGNED', 'NONMANUAL_11', 'LEGACY_NONSTD', 'OEM_ONLY', 'SYNC_CONFLICT')),
+    numbering_scheme TEXT NOT NULL DEFAULT 'GENERAL_11',
     is_placeholder INTEGER NOT NULL DEFAULT 0,
     swapped_short_flag INTEGER NOT NULL DEFAULT 0,
     needs_rename_note INTEGER NOT NULL DEFAULT 0,
@@ -469,7 +496,10 @@ CREATE TABLE IF NOT EXISTS vec_image_map (
 -- Exact Identification (O(log N) — non-partial so bound '?' always hits index)
 CREATE UNIQUE INDEX IF NOT EXISTS idx_items_active_part_no
     ON items(part_no)
-    WHERE part_no IS NOT NULL AND part_no_status = 'OFFICIAL_11' AND record_status = 'ACTIVE';
+    WHERE part_no IS NOT NULL AND part_no_status IN ('OFFICIAL_11', 'OFFICIAL_EQ_12') AND record_status = 'ACTIVE';
+
+CREATE INDEX IF NOT EXISTS idx_items_part_no
+    ON items(part_no);
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_items_erp_id
     ON items(erp_id);
@@ -554,9 +584,189 @@ def _fts_has_column(conn: sqlite3.Connection, column: str) -> bool:
     return column in cols
 
 
+def _migrate_items_check_for_eq12(conn: sqlite3.Connection) -> None:
+    """Non-destructively rebuild items table only when CHECK constraint lacks OFFICIAL_EQ_12."""
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='items'").fetchone()
+    if not row or not row[0] or "OFFICIAL_EQ_12" in str(row[0]):
+        return
+    # Ensure newer columns exist before reading column intersection
+    _ensure_column(conn, "items", "erp_sync_status", "TEXT NOT NULL DEFAULT 'SYNCED'")
+    _ensure_column(conn, "items", "erp_checklist_json", "TEXT NOT NULL DEFAULT '{}'")
+    _ensure_column(conn, "items", "erp_added_at", "TEXT")
+    _ensure_column(conn, "items", "erp_remind_after", "TEXT")
+    _ensure_column(conn, "items", "numbering_scheme", "TEXT NOT NULL DEFAULT 'GENERAL_11'")
+
+    existing_cols = [r[1] for r in conn.execute("PRAGMA table_info(items)").fetchall()]
+    new_ddl = """
+    CREATE TABLE items_new (
+        id TEXT PRIMARY KEY,
+        erp_id TEXT,
+        part_no TEXT,
+        conflict_code TEXT,
+        legacy_part_no TEXT,
+        oem_part_no TEXT,
+        short_name TEXT,
+        name TEXT NOT NULL,
+        standardized_name TEXT NOT NULL,
+        normalized_name TEXT NOT NULL,
+        master_code TEXT,
+        group_code TEXT,
+        type_code TEXT,
+        spec_code TEXT,
+        run_no TEXT,
+        tax_name TEXT,
+        item_type_erp TEXT,
+        item_group_erp TEXT,
+        parent_group_erp TEXT,
+        primary_uom TEXT,
+        alt_uoms_json TEXT NOT NULL DEFAULT '[]',
+        vat_tax_type TEXT,
+        excise_tax_type TEXT,
+        hsn_code TEXT,
+        purchase_account TEXT,
+        raw_erp_row_json TEXT,
+        brand TEXT,
+        attributes_json TEXT NOT NULL DEFAULT '{}',
+        ai_caption TEXT,
+        record_status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK(record_status IN ('ACTIVE', 'ARCHIVED', 'MERGED')),
+        part_no_status TEXT NOT NULL DEFAULT 'UNASSIGNED' CHECK(part_no_status IN ('OFFICIAL_11', 'OFFICIAL_EQ_12', 'UNASSIGNED', 'NONMANUAL_11', 'LEGACY_NONSTD', 'OEM_ONLY', 'SYNC_CONFLICT')),
+        numbering_scheme TEXT NOT NULL DEFAULT 'GENERAL_11',
+        is_placeholder INTEGER NOT NULL DEFAULT 0,
+        swapped_short_flag INTEGER NOT NULL DEFAULT 0,
+        needs_rename_note INTEGER NOT NULL DEFAULT 0,
+        dup_cluster_id TEXT,
+        needs_erp_export INTEGER NOT NULL DEFAULT 0,
+        erp_sync_status TEXT NOT NULL DEFAULT 'SYNCED',
+        erp_checklist_json TEXT NOT NULL DEFAULT '{}',
+        erp_added_at TEXT,
+        erp_remind_after TEXT,
+        is_brand_override INTEGER NOT NULL DEFAULT 0,
+        curated_by_user INTEGER NOT NULL DEFAULT 0,
+        merged_into_id TEXT,
+        part_no_assigned_at TEXT,
+        origin_pc_id TEXT,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        sync_version INTEGER NOT NULL DEFAULT 1
+    );
+    """
+    conn.execute("PRAGMA foreign_keys = OFF;")
+    try:
+        conn.execute("DROP TABLE IF EXISTS items_new;")
+        conn.execute(new_ddl)
+        target_cols = {r[1] for r in conn.execute("PRAGMA table_info(items_new)").fetchall()}
+        common = [c for c in existing_cols if c in target_cols]
+        col_list = ", ".join(common)
+        conn.execute(f"INSERT INTO items_new ({col_list}) SELECT {col_list} FROM items;")
+        conn.execute("DROP TABLE items;")
+        conn.execute("ALTER TABLE items_new RENAME TO items;")
+        conn.execute("DROP INDEX IF EXISTS idx_items_active_part_no;")
+        conn.executescript(DDL_STATEMENTS)
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON;")
+
+
+def promote_existing_eq12_items(conn: sqlite3.Connection) -> int:
+    """Auto-promote OEM_ONLY rows carrying valid EQXX-YYYYY## codes to OFFICIAL_EQ_12."""
+    from app.models.jnp_code import EQ_PART_CODE_REGEX, resync_eq_sequences
+    from app.models.jnp_taxonomy import EQ_PART_SUB_MAP
+
+    now = utc_now_iso()
+    rows = conn.execute(
+        """SELECT id, part_no, oem_part_no, legacy_part_no
+           FROM items
+           WHERE deleted_at IS NULL
+             AND part_no_status IN ('OEM_ONLY', 'LEGACY_NONSTD')
+             AND (oem_part_no GLOB 'EQ[A-Z][A-Z]-*' OR legacy_part_no GLOB 'EQ[A-Z][A-Z]-*')"""
+    ).fetchall()
+    promoted = 0
+    for r in rows:
+        candidate = (r["oem_part_no"] or r["legacy_part_no"] or "").strip().upper()
+        if not EQ_PART_CODE_REGEX.fullmatch(candidate):
+            continue
+        sub = candidate[2:4]
+        if sub not in EQ_PART_SUB_MAP:
+            continue
+        # Guard against collision with an existing active code
+        collision = conn.execute(
+            """SELECT id FROM items WHERE part_no=? AND part_no_status IN ('OFFICIAL_11', 'OFFICIAL_EQ_12')
+               AND record_status='ACTIVE' AND id != ?""",
+            (candidate, r["id"]),
+        ).fetchone()
+        if collision:
+            continue
+        name5 = candidate[5:10]
+        rn = candidate[10:12]
+        conn.execute(
+            """UPDATE items SET
+                part_no=?, oem_part_no=NULL,
+                master_code='EQ', group_code=?, type_code=?, spec_code=?, run_no=?,
+                part_no_status='OFFICIAL_EQ_12', numbering_scheme='EQ_12',
+                part_no_assigned_at=COALESCE(part_no_assigned_at, ?),
+                updated_at=?
+               WHERE id=?""",
+            (candidate, sub, name5[:2], name5, rn, now, now, r["id"]),
+        )
+        conn.execute(
+            """INSERT INTO item_code_history(id, item_id, old_code, new_code, action, reason, operator_name, pc_id, changed_at)
+               VALUES (?, ?, ?, ?, 'EQ12_PROMOTE', 'Auto-promoted from OEM_ONLY under JNP Equipment Parts (EQ-12) rules', 'SYSTEM', 'MIGRATION', ?)""",
+            (new_uuid(), r["id"], candidate, candidate, now),
+        )
+        promoted += 1
+    if promoted:
+        resync_eq_sequences(conn)
+    return promoted
+
+
+def promote_approved_general_items(conn: sqlite3.Connection) -> int:
+    """Auto-promote NONMANUAL_11 rows whose (master, group) is now in OFFICIAL_PAIR_MAP."""
+    from app.models.jnp_code import JNP_CODE_REGEX, resync_sequences
+    from app.models.jnp_taxonomy import OFFICIAL_PAIR_MAP
+
+    now = utc_now_iso()
+    rows = conn.execute(
+        """SELECT id, legacy_part_no FROM items
+           WHERE deleted_at IS NULL AND part_no_status = 'NONMANUAL_11' AND legacy_part_no IS NOT NULL"""
+    ).fetchall()
+    promoted = 0
+    for r in rows:
+        code = str(r["legacy_part_no"] or "").strip().upper()
+        if not JNP_CODE_REGEX.fullmatch(code):
+            continue
+        mt, gr, tp, sp, rn = code[:2], code[2:4], code[4:6], code[6:9], code[9:11]
+        if (mt, gr) not in OFFICIAL_PAIR_MAP:
+            continue
+        collision = conn.execute(
+            """SELECT id FROM items WHERE part_no=? AND part_no_status IN ('OFFICIAL_11', 'OFFICIAL_EQ_12')
+               AND record_status='ACTIVE' AND id != ?""",
+            (code, r["id"]),
+        ).fetchone()
+        if collision:
+            continue
+        conn.execute(
+            """UPDATE items SET
+                part_no=?, legacy_part_no=NULL,
+                master_code=?, group_code=?, type_code=?, spec_code=?, run_no=?,
+                part_no_status='OFFICIAL_11', numbering_scheme='GENERAL_11',
+                part_no_assigned_at=COALESCE(part_no_assigned_at, ?),
+                updated_at=?
+               WHERE id=?""",
+            (code, mt, gr, tp, sp, rn, now, now, r["id"]),
+        )
+        conn.execute(
+            """INSERT INTO item_code_history(id, item_id, old_code, new_code, action, reason, operator_name, pc_id, changed_at)
+               VALUES (?, ?, ?, ?, 'TAX_V2_PROMOTE', 'Auto-promoted from NONMANUAL_11 under approved live General directory', 'SYSTEM', 'MIGRATION', ?)""",
+            (new_uuid(), r["id"], code, code, now),
+        )
+        promoted += 1
+    if promoted:
+        resync_sequences(conn)
+    return promoted
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(DDL_STATEMENTS)
-    # Non-destructive v1 -> v2 -> v3 migrations for existing user DBs
+    # Non-destructive v1 -> v2 -> v3 -> v4 migrations for existing user DBs
     _ensure_column(conn, "duplicate_clusters", "cluster_type", "TEXT NOT NULL DEFAULT 'EXACT'")
     _ensure_column(conn, "duplicate_clusters", "reason", "TEXT")
     _ensure_column(conn, "ai_decisions_log", "similarity_override", "INTEGER NOT NULL DEFAULT 0")
@@ -564,6 +774,17 @@ def init_db(conn: sqlite3.Connection) -> None:
     _ensure_column(conn, "items", "erp_checklist_json", "TEXT NOT NULL DEFAULT '{}'")
     _ensure_column(conn, "items", "erp_added_at", "TEXT")
     _ensure_column(conn, "items", "erp_remind_after", "TEXT")
+    _ensure_column(conn, "items", "numbering_scheme", "TEXT NOT NULL DEFAULT 'GENERAL_11'")
+    _migrate_items_check_for_eq12(conn)
+    # Upgrade partial unique index on existing DBs so OFFICIAL_EQ_12 is also enforced
+    idx_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_items_active_part_no'").fetchone()
+    if idx_row and idx_row[0] and "OFFICIAL_EQ_12" not in str(idx_row[0]):
+        conn.execute("DROP INDEX IF EXISTS idx_items_active_part_no;")
+        conn.execute(
+            """CREATE UNIQUE INDEX idx_items_active_part_no
+               ON items(part_no)
+               WHERE part_no IS NOT NULL AND part_no_status IN ('OFFICIAL_11', 'OFFICIAL_EQ_12') AND record_status = 'ACTIVE';"""
+        )
     # Ensure pre-existing needs_erp_export=1 rows show up as PENDING_ADD / PENDING_UPDATE
     conn.execute(
         """UPDATE items
@@ -575,6 +796,13 @@ def init_db(conn: sqlite3.Connection) -> None:
            ON items(erp_sync_status, updated_at)
            WHERE needs_erp_export = 1 AND deleted_at IS NULL;"""
     )
+    conn.execute(
+        """CREATE INDEX IF NOT EXISTS idx_items_numbering_scheme
+           ON items(numbering_scheme, part_no_status)
+           WHERE record_status = 'ACTIVE' AND deleted_at IS NULL;"""
+    )
+    promoted_eq = promote_existing_eq12_items(conn)
+    promoted_gen = promote_approved_general_items(conn)
 
     need_fts_rebuild = False
     if not _fts_has_column(conn, "parent_group_erp"):
@@ -613,7 +841,7 @@ def init_db(conn: sqlite3.Connection) -> None:
     seed_taxonomy(conn)
 
     prev_ver = int(get_meta(conn, "schema_version", "0") or "0")
-    if need_fts_rebuild or prev_ver < SCHEMA_VERSION:
+    if need_fts_rebuild or prev_ver < SCHEMA_VERSION or promoted_eq > 0 or promoted_gen > 0:
         rebuild_all_fts(conn)
 
     conn.execute(
@@ -637,6 +865,13 @@ def seed_taxonomy(conn: sqlite3.Connection) -> None:
            VALUES (?, ?, ?)
            ON CONFLICT(master_code, group_code) DO UPDATE SET name=excluded.name""",
         OFFICIAL_SUB_CATEGORIES,
+    )
+    # Remove obsolete non-manual suggestions for prefixes that are now official
+    conn.execute(
+        "DELETE FROM nonmanual_group_map WHERE legacy_prefix NOT IN ({})".format(
+            ",".join("?" for _ in NONMANUAL_GROUP_SUGGESTIONS)
+        ),
+        [p[0] for p in NONMANUAL_GROUP_SUGGESTIONS],
     )
     conn.executemany(
         """INSERT INTO nonmanual_group_map(legacy_prefix, suggested_master, suggested_group, note)
@@ -663,6 +898,21 @@ def seed_taxonomy(conn: sqlite3.Connection) -> None:
                VALUES (?, ?, ?, ?, ?, ?)""",
             (code, label, json.dumps(terms), cat_hint, caution, now),
         )
+    conn.executemany(
+        """INSERT INTO eq_sub_categories(sub_code, excel_name, name)
+           VALUES (?, ?, ?)
+           ON CONFLICT(sub_code) DO UPDATE SET excel_name=excluded.excel_name, name=excluded.name""",
+        EQ_PART_SUB_CATEGORIES,
+    )
+    conn.executemany(
+        """INSERT INTO eq_part_reference(part_no, part_name, sub_code, name_code, run_no, ref_status, sign_off, note)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(part_no) DO UPDATE SET
+               part_name=excluded.part_name, sub_code=excluded.sub_code,
+               name_code=excluded.name_code, run_no=excluded.run_no,
+               ref_status=excluded.ref_status, sign_off=excluded.sign_off, note=excluded.note""",
+        EQ_PART_REFERENCE_CATALOG,
+    )
 
 
 def _taxonomy_label_maps(conn: sqlite3.Connection) -> tuple[dict[str, str], dict[tuple[str, str], str]]:

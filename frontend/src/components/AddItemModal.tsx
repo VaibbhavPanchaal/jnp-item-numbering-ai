@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ImagePlus, PlusCircle, Tag, X } from 'lucide-react';
 import { api } from '../api/client';
-import type { CodePreview, Item, MasterCategory, SearchResult, SimilarityMatch, TaxonomyFacets } from '../types';
+import type { CodePreview, EqSubCategory, Item, MasterCategory, NumberingScheme, SearchResult, SimilarityMatch, TaxonomyFacets } from '../types';
 import { CodeAnatomyBadge } from './CodeAnatomyBadge';
 
 interface Props {
@@ -25,10 +25,14 @@ export function AddItemModal({
 }: Props) {
   const [name, setName] = useState('');
   const [shortName, setShortName] = useState('');
+  const [scheme, setScheme] = useState<NumberingScheme>('GENERAL_11');
   const [mt, setMt] = useState('MT');
   const [gr, setGr] = useState('CM');
   const [tp, setTp] = useState('GN');
   const [spec, setSpec] = useState('000');
+  const [eqSub, setEqSub] = useState('FL');
+  const [eqNameCode, setEqNameCode] = useState('');
+  const [eqSubs, setEqSubs] = useState<EqSubCategory[]>([]);
   const [preview, setPreview] = useState<CodePreview | null>(null);
   const [previewErr, setPreviewErr] = useState('');
   const [typeOptions, setTypeOptions] = useState<{ type_code: string; type_name: string }[]>([]);
@@ -61,6 +65,7 @@ export function AddItemModal({
 
   useEffect(() => {
     api.taxonomyFacets({ record_status: 'ACTIVE' }).then(setFacets).catch(() => undefined);
+    api.eqReference().then((r) => setEqSubs(r.sub_categories)).catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -84,15 +89,27 @@ export function AddItemModal({
   }, [mt, gr]);
 
   useEffect(() => {
-    if (!mt || !gr || !tp) return;
     const t = window.setTimeout(() => {
-      api
-        .previewCode(mt, gr, tp, spec || '000')
-        .then((p) => { setPreview(p); setPreviewErr(''); })
-        .catch((e) => { setPreview(null); setPreviewErr(e instanceof Error ? e.message : 'Invalid code'); });
+      if (scheme === 'EQ_12') {
+        if (!eqSub || !eqNameCode.trim()) {
+          setPreview(null);
+          setPreviewErr('');
+          return;
+        }
+        api
+          .eqPreviewCode(eqSub, eqNameCode.trim())
+          .then((p) => { setPreview(p); setPreviewErr(''); })
+          .catch((e) => { setPreview(null); setPreviewErr(e instanceof Error ? e.message : 'Invalid EQ code'); });
+      } else {
+        if (!mt || !gr || !tp) return;
+        api
+          .previewCode(mt, gr, tp, spec || '000')
+          .then((p) => { setPreview(p); setPreviewErr(''); })
+          .catch((e) => { setPreview(null); setPreviewErr(e instanceof Error ? e.message : 'Invalid code'); });
+      }
     }, 180);
     return () => window.clearTimeout(t);
-  }, [mt, gr, tp, spec]);
+  }, [scheme, mt, gr, tp, spec, eqSub, eqNameCode]);
 
   // Live duplicate + functional similarity check as user types item name
   useEffect(() => {
@@ -125,7 +142,7 @@ export function AddItemModal({
       return;
     }
     if (!preview) {
-      setErr('Wait for a valid 11-character code preview.');
+      setErr(scheme === 'EQ_12' ? 'Select an EQ Sub-Category and enter a 5-char Part Name Code.' : 'Wait for a valid 11-character code preview.');
       return;
     }
     if (hasGuardWarning && (!simOverride || !simOverrideReason.trim())) {
@@ -137,10 +154,12 @@ export function AddItemModal({
       const item = await api.createItem({
         name: name.trim(),
         short_name: shortName.trim() || undefined,
-        master_code: mt,
-        group_code: gr,
-        type_code: tp,
-        spec_code: spec || '000',
+        numbering_scheme: scheme,
+        master_code: scheme === 'EQ_12' ? 'EQ' : mt,
+        group_code: scheme === 'EQ_12' ? eqSub : gr,
+        type_code: scheme === 'EQ_12' ? (eqNameCode.trim().slice(0, 2) || 'EQ') : tp,
+        spec_code: scheme === 'EQ_12' ? eqNameCode.trim() : (spec || '000'),
+        eq_name_code: scheme === 'EQ_12' ? eqNameCode.trim() : undefined,
         parent_group_erp: parentGroup.trim() || undefined,
         item_group_erp: itemGroup.trim() || undefined,
         item_type_erp: itemTypeErp.trim() || undefined,
@@ -275,41 +294,86 @@ export function AddItemModal({
               )}
             </div>
 
-            {/* Section 2: Official 11-Character Code Builder */}
+            {/* Section 2: Part Number Scheme & Code Builder */}
             <div className="stack" style={{ gap: 8, paddingTop: 6, borderTop: '1px solid var(--border)' }}>
               <div className="between">
-                <span className="text-xs muted" style={{ fontWeight: 700, textTransform: 'uppercase' }}>Official 11-Char Code</span>
+                <div className="row" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${scheme === 'GENERAL_11' ? 'btn-primary' : ''}`}
+                    onClick={() => { setScheme('GENERAL_11'); setPreview(null); setPreviewErr(''); }}
+                  >
+                    General (11-char)
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${scheme === 'EQ_12' ? 'btn-primary' : ''}`}
+                    onClick={() => { setScheme('EQ_12'); setPreview(null); setPreviewErr(''); }}
+                  >
+                    Equipment Part (EQ-12)
+                  </button>
+                </div>
                 {preview && <CodeAnatomyBadge code={preview.code} compact onCopy={onCopy} />}
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.7fr 0.7fr', gap: 8 }}>
-                <div>
-                  <label className="text-xs muted">Master (1–2)</label>
-                  <select className="select" value={mt} onChange={(e) => setMt(e.target.value)}>
-                    {masters.filter((m) => m.has_subcategories).map((m) => (
-                      <option key={m.code} value={m.code}>{m.code} — {m.name}</option>
-                    ))}
-                  </select>
+
+              {scheme === 'EQ_12' ? (
+                <div className="stack" style={{ gap: 6 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                    <div>
+                      <label className="text-xs muted">EQ Sub-Category (pos 3–4)</label>
+                      <select className="select" value={eqSub} onChange={(e) => setEqSub(e.target.value)}>
+                        {eqSubs.map((s) => (
+                          <option key={s.sub_code} value={s.sub_code}>{s.sub_code} — {s.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs muted">Part Name Code (5 chars, zero-padded)</label>
+                      <input
+                        className="input mono"
+                        maxLength={5}
+                        placeholder="e.g. JFK50, THEOF, OIL40, JTH→J00TH"
+                        value={eqNameCode}
+                        onChange={(e) => setEqNameCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+                      />
+                    </div>
+                  </div>
+                  <div className="text-xs muted">
+                    Brand prefixes: <b>TH</b> Tata Hitachi · <b>J</b> JCB · <b>K</b> Komatsu · <b>T</b> Tata. Short Name stays <b>blank</b> unless you enter one below.
+                    {preview?.note && <> · <b>{preview.note}</b></>}
+                  </div>
                 </div>
-                <div>
-                  <label className="text-xs muted">Sub-Category (3–4)</label>
-                  <select className="select" value={gr} onChange={(e) => setGr(e.target.value)}>
-                    {validGroups.map((g) => (
-                      <option key={g.group_code} value={g.group_code}>{g.group_code} — {g.name}</option>
-                    ))}
-                  </select>
+              ) : (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.7fr 0.7fr', gap: 8 }}>
+                  <div>
+                    <label className="text-xs muted">Master (1–2)</label>
+                    <select className="select" value={mt} onChange={(e) => setMt(e.target.value)}>
+                      {masters.filter((m) => m.has_subcategories).map((m) => (
+                        <option key={m.code} value={m.code}>{m.code} — {m.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-xs muted">Sub-Category (3–4)</label>
+                    <select className="select" value={gr} onChange={(e) => setGr(e.target.value)}>
+                      {validGroups.map((g) => (
+                        <option key={g.group_code} value={g.group_code}>{g.group_code} — {g.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-xs muted">Type (5–6)</label>
+                    <input className="input mono" list="modal-type-opts" maxLength={2} value={tp} onChange={(e) => setTp(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
+                    <datalist id="modal-type-opts">
+                      {typeOptions.map((t) => <option key={t.type_code} value={t.type_code}>{t.type_code} — {t.type_name}</option>)}
+                    </datalist>
+                  </div>
+                  <div>
+                    <label className="text-xs muted">Spec (7–9)</label>
+                    <input className="input mono" maxLength={3} value={spec} onChange={(e) => setSpec(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
+                  </div>
                 </div>
-                <div>
-                  <label className="text-xs muted">Type (5–6)</label>
-                  <input className="input mono" list="modal-type-opts" maxLength={2} value={tp} onChange={(e) => setTp(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
-                  <datalist id="modal-type-opts">
-                    {typeOptions.map((t) => <option key={t.type_code} value={t.type_code}>{t.type_code} — {t.type_name}</option>)}
-                  </datalist>
-                </div>
-                <div>
-                  <label className="text-xs muted">Spec (7–9)</label>
-                  <input className="input mono" maxLength={3} value={spec} onChange={(e) => setSpec(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
-                </div>
-              </div>
+              )}
               {previewErr && <div className="chip err">{previewErr}</div>}
             </div>
 

@@ -263,9 +263,27 @@ export const HELP_ARTICLES: HelpArticle[] = [
         heading: 'Decoding any code',
         steps: [
           'Open the Taxonomy tab.',
-          'Type any 11-character code into the Part Number Decoder and click Decode.',
-          'Check whether it shows OFFICIAL MANUAL v1.0 or NON-MANUAL / LEGACY with its suggested replacement pair.',
+          'Type any 11-character General code (e.g. MTCMOP05301) or 12-character Equipment Part code (e.g. EQFL-JFK5002) into the Part Number Decoder and click Decode.',
+          'Check whether it shows OFFICIAL MANUAL v1.0, OFFICIAL EQ-12 (EQUIPMENT PARTS), or NON-MANUAL / LEGACY.',
         ],
+      },
+      {
+        heading: 'Machine & Equipment Parts scheme (12-char EQXX-YYYYY##)',
+        table: {
+          headers: ['Feature', 'Equipment / Machine Parts (EQ-12)', 'General ERP Manual v1.0'],
+          rows: [
+            ['Format', 'EQ + SUB(2) + - + CODE(5) + RUN(2)', 'MT(2) + GR(2) + TP(2) + SPEC(3) + RUN(2)'],
+            ['Length', '12 chars (includes hyphen after char 4)', '11 chars (no hyphen)'],
+            ['Sub-Categories', '16 (EN, HY, TR, AX, GR, BR, CL, TY, FL, TH, SC, SK, BT, GS, MN, RA)', '65 approved pairs across 14 masters (incl. live directory + FU/FC, BT/BM, HY/HV)'],
+            ['Brand Prefixes', 'TH (Tata Hitachi), J (JCB), K (Komatsu), T (Tata)', 'Extracted separately'],
+            ['Example', 'EQFL-JFK5002 (JCB 500HR Filter Kit Y-23/24)', 'EQEXKO21001 (Komatsu Excavator PC210)'],
+          ],
+        },
+        callout: {
+          kind: 'warning',
+          title: 'Dual meaning of TH in EQ-12',
+          body: 'TH in positions 3–4 (Sub-Code) means TOOTH (e.g., EQTH-J00TH01). TH in positions 6–7 (Part Name Code) means TATA HITACHI (e.g., EQFL-THK5001). New EQ-12 items leave Short Name blank unless entered explicitly.',
+        },
       },
     ],
     relatedIds: ['find-and-number', 'backfill-cleanup'],
@@ -440,7 +458,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
             ['Swapped', 'Rows where Short Name and Part No. columns were swapped in ERP.', 'Click Swap Fix (1 click).'],
             ['Sync Conflicts', 'Offline 11-char code collisions between two PCs.', 'Open row and allocate the next running number (01–99).'],
             ['Dup Clusters', 'EXACT DUP + SAME FUNCTION clusters found by Scan Similar Items.', 'Compare side-by-side: Merge duplicates or click Not Same to dismiss.'],
-            ['Non-Manual 11', '11-char codes using non-manual prefixes (e.g., MTPC, ELEA, MEMI).', 'Click Rule Suggestions -> verify -> Approve Selected.'],
+            ['Non-Manual 11', '11-char codes using unapproved/legacy prefixes (e.g., MTHW, EQBP).', 'Click Rule Suggestions -> verify -> Approve Selected.'],
             ['Legacy / OEM', 'Old hyphenated codes or OEM numbers in Part No. column.', 'Generate Rule Suggestions or Ask AI VLM -> Approve Selected.'],
             ['Unassigned', 'Blank ERP part numbers waiting for official 11-char codes.', 'Filter by ERP Sub-Category -> Rule Suggestions -> Approve Selected.'],
           ],

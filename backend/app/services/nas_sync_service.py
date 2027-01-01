@@ -25,7 +25,7 @@ from app.db import (
     utc_now_iso,
     write_tx,
 )
-from app.models.jnp_code import resync_sequences
+from app.models.jnp_code import resync_eq_sequences, resync_sequences
 from app.services.onnx_embedder import unpack_vec_b64_f16, upsert_image_vector
 
 SYNC_TABLES = ("items", "item_aliases", "item_images", "type_codes", "escalation_queue")
@@ -100,11 +100,11 @@ def _apply_incoming_records(
                 incoming_record_status = row.get("record_status", "ACTIVE")
                 conflict_code = row.get("conflict_code")
 
-                # Partial UNIQUE collision guard across offline PCs!
-                if incoming_part_no and incoming_status == "OFFICIAL_11" and incoming_record_status == "ACTIVE":
+                # Partial UNIQUE collision guard across offline PCs (covers both OFFICIAL_11 and OFFICIAL_EQ_12)!
+                if incoming_part_no and incoming_status in ("OFFICIAL_11", "OFFICIAL_EQ_12") and incoming_record_status == "ACTIVE":
                     collider = conn.execute(
                         """SELECT id, part_no_assigned_at, updated_at FROM items
-                           WHERE part_no = ? AND part_no_status = 'OFFICIAL_11'
+                           WHERE part_no = ? AND part_no_status IN ('OFFICIAL_11', 'OFFICIAL_EQ_12')
                              AND record_status = 'ACTIVE' AND id <> ?""",
                         (incoming_part_no, pk),
                     ).fetchone()
@@ -217,6 +217,7 @@ def _apply_incoming_records(
 
         if applied_items > 0 or applied_images > 0 or conflicts > 0:
             resync_sequences(conn)
+            resync_eq_sequences(conn)
             rebuild_all_fts(conn)
 
     return {"items": applied_items, "images": applied_images, "conflicts": conflicts}

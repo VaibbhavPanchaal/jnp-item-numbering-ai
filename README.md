@@ -9,8 +9,8 @@
 ![React 18](https://img.shields.io/badge/React-18%20%2B%20TypeScript-61DAFB?logo=react&logoColor=0B192C)
 ![SQLite](https://img.shields.io/badge/SQLite-WAL%20%2B%20FTS5%20%2B%20vec-003B57?logo=sqlite&logoColor=white)
 ![Windows x64](https://img.shields.io/badge/Windows-CPU--Only%20x64-0078D6?logo=windows&logoColor=white)
-![Tests](https://img.shields.io/badge/pytest-46%20passed-1a9c46)
-![Version](https://img.shields.io/badge/version-v1.0.3-0071e3)
+![Tests](https://img.shields.io/badge/pytest-63%20passed-1a9c46)
+![Version](https://img.shields.io/badge/version-v1.0.4-0071e3)
 
 </div>
 
@@ -25,7 +25,7 @@ Normal office users do **not** need Python, coding tools, Ollama, an account, or
 ### Step 1: Download the Installer
 1. Open the **[Releases](https://github.com/VaibbhavPanchaal/jnp-item-numbering-ai/releases)** page on this repository.
 2. **Fresh PC:** Download **every file** listed under **`v1.0.2`** (`JNP-ItemNumbering-Setup.exe`, all `Setup-*.bin` files, and `HOW_TO_INSTALL.txt`) into **one folder** (for example, `Downloads`).
-3. **Already installed (`v1.0.2+`)?** Just click the **Gear icon** inside the app (**Settings & App Updates**) to install the ~50 MB **`v1.0.3`** app-only delta patch automatically — no 3.2 GB re-download needed!
+3. **Already installed (`v1.0.2+`)?** Just click the **Gear icon** inside the app (**Settings & App Updates**) to install the ~50 MB **`v1.0.4`** app-only delta patch automatically — no 3.2 GB re-download needed!
 
 > **Important:** Keep `Setup.exe` and all `.bin` files together in the same folder. Do not move or rename only one file.
 
@@ -48,7 +48,19 @@ Normal office users do **not** need Python, coding tools, Ollama, an account, or
 
 ---
 
-## What's New in `v1.0.3`
+## What's New in `v1.0.4`
+
+> **Full release history & technical breakdown:** Read **[CHANGELOG.md](./CHANGELOG.md)**.
+
+- **Dual Numbering Schemes (Original 11-Char Kept + New `EQ-12` Equipment Parts):**
+  - **General (`GENERAL_11`, 11-char no hyphen):** Expanded to **14 Masters × 65 Sub-Categories** (`FU` canonical / `FC` legacy alias; `BT`/`HY` canonical / `BM`/`HV` aliases), auto-promoting **132** live items from `NONMANUAL_11` → `OFFICIAL_11` (`525` total).
+  - **Equipment & Machine Parts (`EQ_12`, 12-char `EQXX-YYYYY##`):** Separate scheme with **16 `EQ` sub-categories**, zero-padding (`J+TH → J00TH`), dual-meaning `TH` warnings, **61-part reference catalog** with optional 1-click ERP checklist import, auto-promoting **46** existing items (`OEM_ONLY` → `OFFICIAL_EQ_12`).
+- **Synced VLM Prompt (`EXTRACT_SYSTEM_PROMPT`):** Updated `Qwen3-VL-4B` prompt with `FU`, all 65 General sub-codes, `EQ_12` rules, `numbering_scheme` / `eq_name_code` JSON hints, and `"NEVER emit a final part number."` guard.
+- **TDD Bug Fixes & Indexing:** Fixed `fix_swap` for 12-char `EQ-12` codes, fixed NAS sync offline collision guard for `OFFICIAL_EQ_12` (+ `resync_eq_sequences`), added non-partial `idx_items_part_no` (`63/63 pytest`, `<=7.89 ms` p95).
+
+---
+
+## Previous Highlight: `v1.0.3`
 
 > **Full release history & technical breakdown:** Read **[CHANGELOG.md](./CHANGELOG.md)**.
 
@@ -239,7 +251,7 @@ jnp-item-numbering-ai/
 │   │   └── main.py          # FastAPI app + SPA serving
 │   ├── launcher.py          # Single-instance lock, Windows Job Object, Edge app window, watchdog
 │   ├── seed_db.py           # CLI ERP importer
-│   └── tests/               # 14 pytest modules (46 tests)
+│   └── tests/               # 16 pytest modules (63 tests)
 ├── frontend/
 │   └── src/
 │       ├── api/client.ts    # Typed API + SSE client

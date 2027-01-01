@@ -4,6 +4,39 @@ All notable changes, new features, additions, and fixes are documented here.
 
 ---
 
+## `v1.0.4` — 2027-01-01 *(App-Only Delta Patch Release)*
+
+> **Upgrade size:** ~50 MB (`JNP-AppPatch-v1.0.4.zip` + `update-manifest.json`). Existing `v1.0.2+` Windows installs update automatically inside the app — `data\`, `models\`, and `runtime\` are never touched.  
+> **Fresh PCs:** Install `v1.0.2` full setup first (see [INSTALL.md](./INSTALL.md)), then apply `v1.0.4` in-app.
+
+### New Features & Additions
+- **Separate Machine & Equipment Parts Scheme (`EQ_12`, 12-char hyphenated `EQXX-YYYYY##`):**
+  - Keeps original 11-char General scheme (`GENERAL_11`) untouched as the default.
+  - Added 16 approved `EQ` sub-categories (`EN`, `HY`, `TR`, `AX`, `GR`, `BR`, `CL`, `TY`, `FL`, `TH`, `SC`, `SK`, `BT`, `GS`, `MN`, `RA`), brand prefixes (`TH` Tata Hitachi, `J` JCB, `K` Komatsu, `T` Tata), zero-padding rule (`J+TH → J00TH`, `J+SCK → J0SCK`), and **dual-meaning `TH` warnings** (`pos 3–4` = `TOOTH`, `pos 6–7` = `TATA HITACHI`).
+  - Added separate `eq_part_sequences` table (zero collision with General `EQ-*` codes) and `eq_part_reference` table seeded with all **61 reference parts** (`GET /api/taxonomy/eq-reference`, `GET /api/taxonomy/eq-preview-code`, optional idempotent `POST /api/taxonomy/eq-reference/import-missing` leaving `erp_id` and `short_name` blank and queueing `PENDING_ADD`).
+  - **UI updates:** 12-char hyphenated `CodeAnatomyBadge`, scheme toggle in `+ Add New Item` (`General (11-char)` | `Equipment Part (EQ-12)`, blank Short Name default), dual decoder + 16-sub-category filter + 61-part reference catalog in **Taxonomy**, `OFFICIAL_EQ_12` filter in **Catalog**, combined `OFFICIAL CODED` KPI card (`general (11) · EQ parts (12)`), and Help Center docs.
+- **Expanded General 11-Char Official Taxonomy (`14 Masters × 65 Sub-Categories`, Schema v5):**
+  - Merged approved live General directory pairs: `EL-EA`, `EL-EC`, `EL-EE`, `EQ-VE`, `EQ-WB`, `FU-GS`, `FU-LF`, `MT-AM`, `MT-CO`, `MT-LB`, `MT-OS`, `MT-PC`, `ME-MI`.
+  - **`FU` canonical** for Fuel (`FC` kept as Manual v1.0 alias); **`MT-BT` & `EQ-HY` canonical** (`MT-BM` & `EQ-HV` accepted as aliases); bad template row `EQUIPMENT/EQUIPMENT` ignored.
+  - Updated `ERP_GROUP_TO_OFFICIAL` suggestions and trimmed `NONMANUAL_GROUP_SUGGESTIONS` to genuine legacy prefixes (`EQBP`, `EQFL`, `EQRA`, `EQTY`, `MTHW`).
+- **Non-Destructive Auto-Promotion Migrations (`Schema v3 → v4 → v5`):**
+  - Rebuilt `items` CHECK constraint safely to allow `OFFICIAL_EQ_12`, added `numbering_scheme` + non-partial `idx_items_part_no`.
+  - Auto-promoted **46 existing `EQXX-YYYYY##` rows** from `OEM_ONLY → OFFICIAL_EQ_12` (audited as `EQ12_PROMOTE`) and **132 approved General rows** from `NONMANUAL_11 → OFFICIAL_11` (audited as `TAX_V2_PROMOTE`). Live 2,499-row catalog now has **`525` `OFFICIAL_11` + `46` `OFFICIAL_EQ_12` = `571` officially coded items**, with only **`3` `NONMANUAL_11`** left.
+- **Synced VLM System Prompt (`EXTRACT_SYSTEM_PROMPT`):** Updated `llama_client.py` with **`FU`**, all **65 General sub-codes**, the **`EQ_12`** scheme (`16` sub-codes, brand prefixes, `TH` dual-meaning), `numbering_scheme` / `eq_name_code` JSON hints, and explicit `"NEVER emit a final part number."` guard.
+
+### Bug Fixes (Caught via RED→GREEN TDD)
+- **`fix_swap` on 12-char `EQ-12` codes (`items.py`):** Replaced fixed 11-char slicing with `parse_jnp_code(off_part)` and set `numbering_scheme = 'EQ_12'` when applicable.
+- **Offline `EQ-12` collision guard in NAS sync (`nas_sync_service.py`):** Expanded collision check to `('OFFICIAL_11', 'OFFICIAL_EQ_12')` (prevents `sqlite3.IntegrityError` on concurrent offline allocations) and added `resync_eq_sequences(conn)` after sync.
+- **Indexed exact `part_no` lookup (`db.py`):** Added non-partial `idx_items_part_no` and updated `idx_items_active_part_no` for `('OFFICIAL_11', 'OFFICIAL_EQ_12')`.
+
+### Verification
+- `pytest`: **`63/63` passed** (16 modules, incl. new `test_eq12_scheme.py` & `test_qa_v104_tdd.py`).
+- Frontend: `tsc --noEmit && vite build` clean (`0` errors); `impeccable detect --json --changed` → `[]`.
+- Live DB integrity & perf (`data/items.db`, Schema v5): `integrity_check: ok`, `0` FK violations, `ACTIVE=FTS=2497`, all 9 API endpoints `1.12–7.19 ms` p50 / `<=7.89 ms` p95.
+- Live browser E2E (`http://127.0.0.1:8000`): `0` HTTP 4xx/5xx, `0` console errors.
+
+---
+
 ## `v1.0.3` — 2027-01-01 *(App-Only Delta Patch Release)*
 
 > **Upgrade size:** ~50 MB (`JNP-AppPatch-v1.0.3.zip` + `update-manifest.json`). Existing `v1.0.2` Windows installs keep `data\`, `models\`, and `runtime\` untouched.  

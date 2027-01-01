@@ -56,9 +56,9 @@ def test_explain_query_plan_uses_indexes(tmp_path):
     def plan_text(sql, params=()):
         return " | ".join(r[3] for r in conn.execute(f"EXPLAIN QUERY PLAN {sql}", params).fetchall())
 
-    # Exact active part_no lookup
+    # Exact active part_no lookup (covers both OFFICIAL_11 and OFFICIAL_EQ_12)
     p_part = plan_text(
-        "SELECT id FROM items WHERE part_no=? AND part_no_status='OFFICIAL_11' AND record_status='ACTIVE'",
+        "SELECT id FROM items WHERE part_no=? AND part_no_status IN ('OFFICIAL_11', 'OFFICIAL_EQ_12') AND record_status='ACTIVE'",
         ("MTCMOP05301",),
     )
     assert "USING INDEX idx_items_active_part_no" in p_part
