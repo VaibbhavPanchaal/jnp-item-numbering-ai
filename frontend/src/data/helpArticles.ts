@@ -1,5 +1,81 @@
 export type HelpNavTarget = 'search' | 'catalog' | 'backfill' | 'taxonomy' | 'sync' | 'import';
 
+export interface AppTabGuide {
+  tabKey: HelpNavTarget | 'help';
+  label: string;
+  usedFor: string;
+  whenToUse: string;
+  keyControls: string;
+  navigable: boolean;
+  articleId?: string;
+}
+
+export const APP_TAB_GUIDES: AppTabGuide[] = [
+  {
+    tabKey: 'search',
+    label: 'Search',
+    usedFor: 'Find existing items by name, code, ERP/OEM ID, HSN, alias, or up to 5 photos — and safely propose new 11-char codes.',
+    whenToUse: 'Every time before requesting or creating a new ERP item',
+    keyControls: 'Add New Item (+), Scope (Category/Sub-Category), AI + Search / Fast Only, Photo / Camera / Ctrl+V, Analyze, Rebuild AI Index, Reuse & Save Alias',
+    navigable: true,
+    articleId: 'find-and-number',
+  },
+  {
+    tabKey: 'catalog',
+    label: 'Catalog',
+    usedFor: 'Browse & filter the full item database using BOTH ERP Categories/Sub-Categories and Official Manual v1.0 Master/Sub-Category codes.',
+    whenToUse: 'To browse stock by category, spot missing photos, or open/edit any item',
+    keyControls: 'Multi-word search, ERP Parent & Sub-Category dropdowns, Official Master/Group, Official + Suggested toggle, Flag pills, Bento/Table, Reset Filters',
+    navigable: true,
+    articleId: 'catalog-details',
+  },
+  {
+    tabKey: 'backfill',
+    label: 'Backfill',
+    usedFor: 'Batch cleanup queues for swapped columns, sync conflicts, duplicate/same-use clusters, non-manual prefixes, legacy codes, and blank items.',
+    whenToUse: 'Weekly data cleanup sessions to reach 100% Manual v1.0 coverage',
+    keyControls: '6 sub-tabs (Swapped, Sync Conflicts, Dup Clusters, Non-Manual 11, Legacy/OEM, Unassigned), Scan Similar Items, Rule Suggestions, Ask AI VLM, Approve Selected',
+    navigable: true,
+    articleId: 'backfill-cleanup',
+  },
+  {
+    tabKey: 'taxonomy',
+    label: 'Taxonomy',
+    usedFor: 'Decode any 11-char code, browse all 13 Official Masters × 50 Sub-Categories, browse all 148 ERP Sub-Categories, and manage Functional Similarity Groups.',
+    whenToUse: 'To check numbering rules, map ERP sub-categories, or teach same-use groups (e.g. Teltonika ↔ GPS Device)',
+    keyControls: 'Part Number Decoder, Official Taxonomy cards, ERP Sub-Categories table ("View in Catalog"), Functional Similarity Groups editor, Escalation Queue',
+    navigable: true,
+    articleId: 'understanding-subcategories',
+  },
+  {
+    tabKey: 'sync',
+    label: 'Sync',
+    usedFor: 'Configure Operator Name and shared NAS folder to sync deltas/photos across multiple Windows PCs, export USB .jnp-sync.zip, and manage backups.',
+    whenToUse: 'First launch (Operator Name), daily multi-PC sync, or restoring a snapshot',
+    keyControls: 'Operator Name, NAS Sync Path, Sync with NAS Now, Export/Import .jnp-sync.zip, Backup Now, Restore Snapshot',
+    navigable: true,
+    articleId: 'nas-sync-backups',
+  },
+  {
+    tabKey: 'import',
+    label: 'Import/Export',
+    usedFor: 'Interactive Nway ERP Entry Checklist & Reminders (with 1-click Copy & required ERP ID), plus Smart Merge ERP import and 14-col .xlsx delta exports.',
+    whenToUse: 'Whenever header shows ERP Pending: N, for first ERP import, or periodic master refreshes',
+    keyControls: '6-step ERP Checklist, Copy buttons, Nway ERP ID input, Snooze 1 Day, Mark Added to Nway ERP, Import/Export .xlsx/.csv',
+    navigable: true,
+    articleId: 'erp-import-export',
+  },
+  {
+    tabKey: 'help',
+    label: 'Help',
+    usedFor: 'Offline Microsoft Support-style Help Center explaining every tab, rule, filter, similarity check, and troubleshooting step.',
+    whenToUse: 'Anytime you want step-by-step guidance without internet',
+    keyControls: 'App Tabs Guide, Live Article Search, Sidebar Table of Contents, Related Articles, Quick Action buttons',
+    navigable: false,
+    articleId: 'getting-started',
+  },
+];
+
 export interface HelpCallout {
   kind: 'tip' | 'note' | 'warning';
   title: string;
@@ -195,24 +271,134 @@ export const HELP_ARTICLES: HelpArticle[] = [
     relatedIds: ['find-and-number', 'backfill-cleanup'],
   },
   {
+    id: 'understanding-subcategories',
+    category: 'Standards',
+    title: 'Understanding Categories & Sub-Categories (ERP vs Official)',
+    summary: 'Learn the difference between ERP Parent/Sub-Categories (148) and Official Manual v1.0 Master/Sub-Categories (50), and why Official + Suggested shows all matching rows.',
+    appliesTo: 'Catalog · Search Scope · Taxonomy',
+    readTime: '3 min',
+    targetTab: 'catalog',
+    targetLabel: 'Open Catalog Filters',
+    quickAnswer:
+      'Your catalog has TWO hierarchies: (1) Real ERP hierarchy (Parent Group -> ERP Sub-Category / Item Group, covering all items) and (2) Official Manual v1.0 hierarchy (Master -> Sub-Category / Group -> Type). By default, Catalog uses Official + Suggested so unnumbered items are never hidden when filtering.',
+    keywords: ['subcategory', 'sub-category', 'category', 'parent group', 'item group', 'master', 'group', 'suggested', 'official', 'filter', 'empty', '0 items'],
+    sections: [
+      {
+        heading: 'ERP hierarchy vs Official Manual v1.0 hierarchy',
+        table: {
+          headers: ['Level', 'ERP Hierarchy (Imported)', 'Official Manual v1.0'],
+          rows: [
+            ['Top Level', 'ERP Parent Category (parent_group_erp, 14 + No Parent)', 'Official Master (AS, EL, EQ, FC, LB, MN, MT, ME, SF, SP, TL, VH, CH)'],
+            ['Sub-Category', 'ERP Sub-Category (item_group_erp, 148 values like CEMENT, HARDWARE, FILTER)', 'Official Sub-Category / Group (50 approved pairs like MT-CM, ME-HW, SP-HY)'],
+            ['Variant / Spec', 'ERP Item Type (Component, Raw Material, Store & Spare…)', 'Type Code (2 chars) + Spec Code (3 chars) + Run No. (01–99)'],
+            ['Coverage', '100% of items have an ERP Sub-Category', 'Only OFFICIAL_11 rows have permanent official codes; unnumbered rows show SUG badges'],
+          ],
+        },
+      },
+      {
+        heading: 'Official + Suggested vs Official Only toggle',
+        bullets: [
+          'Official + Suggested (default): Picking Master = MT shows both approved MT items AND unnumbered items whose ERP Sub-Category maps to MT (marked with a blue SUG badge).',
+          'Official Only: Shows strictly items that already have permanent 11-char Official codes (useful for compliance checks).',
+          'No Parent Group: Use this option in All ERP Categories to view the items whose parent_group_erp column is blank in ERP.',
+        ],
+      },
+    ],
+    relatedIds: ['catalog-details', 'part-numbering-rules', 'smart-similarity'],
+  },
+  {
+    id: 'smart-similarity',
+    category: 'Daily tasks',
+    title: 'Auto Item Similarity (Different Name, Same Use)',
+    summary: 'How the app spots duplicate working items even when names differ completely (e.g., DUCT TAPE vs PLASTIC TAPE, TELTONIKA vs GPS DEVICE).',
+    appliesTo: 'Search · DecisionView · Backfill · Taxonomy',
+    readTime: '3 min',
+    targetTab: 'taxonomy',
+    targetLabel: 'Manage Similarity Groups',
+    quickAnswer:
+      'The app compares items across 3 layers: (1) editable Functional Similarity Groups (instant, works offline), (2) enriched AI semantic vectors (nomic-embed-text-v1.5), and (3) Stage 2 VLM functional_purpose + aliases. When a match shares the same working use, you get a soft warning with Reuse & Save Alias or Keep Both (with a logged reason).',
+    keywords: ['similarity', 'same use', 'function', 'duct tape', 'plastic tape', 'teltonika', 'gps', 'duplicate', 'alias', 'concept'],
+    sections: [
+      {
+        heading: 'Examples caught automatically',
+        table: {
+          headers: ['Concept Group', 'Equivalent Different Names', 'Smart-Split Caution'],
+          rows: [
+            ['GPS_TRACKER', 'TELTONIKA, FMB920, FMC920, GPS DEVICE, VEHICLE TRACKER, VLT, AIS 140', 'Check wired vs battery, 2G/4G, and AIS-140 compliance'],
+            ['ADHESIVE_WRAPPING_TAPE', 'DUCT TAPE, PLASTIC TAPE, PVC TAPE, MASKING TAPE, CELLO TAPE, BOPP, PACKING TAPE', 'Electrical insulation & PTFE Teflon tapes are kept separate for safety'],
+            ['ELECTRICAL_INSULATION_TAPE', 'ELECTRICAL TAPE, INSULATION TAPE, PVC INSULATION TAPE', 'Verify voltage rating & flame resistance'],
+            ['PTFE_TEFLON_TAPE', 'TEFLON TAPE, PTFE TAPE, THREAD SEAL TAPE', 'Used specifically for threaded pipe joints'],
+          ],
+        },
+      },
+      {
+        heading: 'What to do when the amber "Same Function" warning appears',
+        steps: [
+          'If the existing item really serves the same job, click Reuse & Save Alias — future searches for your new term will match automatically!',
+          'If it genuinely differs (e.g., high-voltage rated vs general packing tape), tick Keep Both, enter a short reason (logged to ai_decisions_log), and click Create.',
+          'To scan the entire existing catalog for hidden same-use pairs, open Backfill -> Dup Clusters and click Scan Similar Items.',
+          'Admins can add new concept groups anytime in Taxonomy -> Functional Similarity Groups.',
+        ],
+      },
+    ],
+    relatedIds: ['find-and-number', 'backfill-cleanup', 'ai-and-photo-search'],
+  },
+  {
+    id: 'ai-and-photo-search',
+    category: 'Support',
+    title: 'AI Search, Photo Search & Index Diagnostics',
+    summary: 'Understand Text AI, Photo AI, and VLM status chips, rebuild the search index, and get the best results from photo searches.',
+    appliesTo: 'Search tab · AI Engine',
+    readTime: '3 min',
+    targetTab: 'search',
+    targetLabel: 'Check AI Status Strip',
+    quickAnswer:
+      'Look at the live status strip inside the Search tab: Text AI indexes item meanings (nomic-embed-text-v1.5), Photo AI matches visual thumbnails (SigLIP), and VLM reads text/labels from photos (Qwen3-VL-4B). Even with 0 catalog photos indexed yet, attaching a photo triggers Stage 2 VLM OCR when VLM is READY.',
+    keywords: ['ai', 'photo', 'image', 'siglip', 'nomic', 'vlm', 'qwen', 'onnx', 'rebuild index', 'not working', 'offline', 'warming'],
+    sections: [
+      {
+        heading: 'Status strip explained',
+        table: {
+          headers: ['Chip', 'Meaning', 'Action if OFF / 0'],
+          rows: [
+            ['Catalog: N items', 'Active items loaded locally in SQLite.', 'If 0 items (fresh install), open Import/Export and import your ERP .xls/.xlsx/.csv.'],
+            ['Text AI: ON (N)', 'nomic-embed-text-v1.5 semantic vectors ready.', 'Click Rebuild AI Index in Search (also runs automatically in background after ERP import).'],
+            ['Photo AI: N photos', 'SigLIP visual vectors across attached item photos.', 'Attach photos inside ItemDetailDrawer so future photo searches match visually too.'],
+            ['VLM: READY / WARMING / OFFLINE', 'Local Qwen3-VL-4B OCR & functional attribute engine.', 'If OFFLINE with models present, click Retry VLM. Stage 1 search stays instant regardless.'],
+          ],
+        },
+      },
+      {
+        heading: 'How to make Photo Search work great',
+        steps: [
+          'Always wait for VLM: READY if you want OCR label reading on items that do not have reference photos saved yet.',
+          'You can paste screenshots directly with Ctrl+V, drag-and-drop JPG/PNG/WebP files, click Photo, or snap via Webcam.',
+          'When creating or matching items, keep attaching 1–3 clear photos — SigLIP builds instant visual matching for future lookups.',
+        ],
+      },
+    ],
+    relatedIds: ['find-and-number', 'smart-similarity', 'troubleshooting'],
+  },
+  {
     id: 'catalog-details',
     category: 'Daily tasks',
-    title: 'Catalog, Photos, Re-Coding & Merging',
-    summary: 'Browse in Bento or Table view, edit item metadata, manage up to 5 photos, re-code safely, and merge duplicates.',
+    title: 'Catalog, Filters, Photos, Re-Coding & Merging',
+    summary: 'Use the 2-row ERP & Official filter bar, flag pills, Bento/Table toggle, photo manager, safe re-coding, and duplicate merging.',
     appliesTo: 'Catalog tab · ItemDetailDrawer',
     readTime: '3 min',
     targetTab: 'catalog',
     targetLabel: 'Open Master Catalog',
     quickAnswer:
-      'Filter by Master, Group, Code State, or Lifecycle in Catalog. Click any row or card to open ItemDetailDrawer where you can edit fields, attach up to 5 photos, re-code while preserving legacy history, or merge duplicates.',
-    keywords: ['catalog', 'bento', 'table', 'edit', 'alias', 'hsn', 'uom', 'photo', 'primary', 'delete', 'merge', 'recode', 'history'],
+      'Catalog search supports any word order (e.g., "53 OPC" finds "OPC 53 GRADE CEMENT"). Row 1 filters ERP Categories/Sub-Categories (always enabled); Row 2 filters Official Master/Sub-Category, Code State, and Lifecycle; Row 3 toggles quick flags (Has Photo, Swapped, Duplicate, Pending Export, Placeholder).',
+    keywords: ['catalog', 'filter', 'bento', 'table', 'edit', 'alias', 'hsn', 'uom', 'photo', 'primary', 'delete', 'merge', 'recode', 'history'],
     sections: [
       {
-        heading: 'Filtering & viewing',
+        heading: 'Using the 2-row filter bar & flag pills',
         bullets: [
-          'Switch between Table view (dense ERP columns) and Bento view (photo-first cards).',
-          'Filter by Code State: OFFICIAL_11, UNASSIGNED, NONMANUAL_11, LEGACY_NONSTD, OEM_ONLY, or SYNC_CONFLICT.',
-          'Filter by Lifecycle: Active (default), Archived (includes placeholder rows), Merged, or All.',
+          'Row 1 (ERP Hierarchy): Search any words in any order, filter by All ERP Categories (incl. No Parent Group), All ERP Sub-Categories (always enabled!), and All ERP Types.',
+          'Row 2 (Official Hierarchy): Filter by Official Master, dependent Official Sub-Category (Group), Code State, Lifecycle (Active/Archived/Merged/All), and Official + Suggested vs Official Only toggle.',
+          'Row 3 (Quick Flags): 1-click chips for Has Photo, Swapped, Duplicate, Pending Export, and Placeholder (automatically includes Archived when enabled).',
+          'Use Reset Filters anytime to clear all active filters back to defaults.',
         ],
       },
       {
@@ -231,31 +417,34 @@ export const HELP_ARTICLES: HelpArticle[] = [
         ],
       },
     ],
-    relatedIds: ['backfill-cleanup', 'erp-import-export'],
+    relatedIds: ['understanding-subcategories', 'backfill-cleanup', 'erp-import-export'],
   },
   {
     id: 'backfill-cleanup',
     category: 'Data cleanup',
-    title: 'Backfill & Data Cleanup Queue',
-    summary: 'Clean up blank part numbers, swapped Short Name columns, non-manual prefixes, duplicates, and sync conflicts.',
+    title: 'Backfill & Data Cleanup Queue (All 6 Sub-Tabs)',
+    summary: 'Clean up blank part numbers, swapped Short Name columns, non-manual prefixes, same-use duplicates, and sync conflicts.',
     appliesTo: 'Backfill tab',
     readTime: '3 min',
     targetTab: 'backfill',
     targetLabel: 'Open Backfill Queue',
     quickAnswer:
-      'Start with the smallest high-impact queues first: Swapped -> Sync Conflicts -> Dup Clusters -> Non-Manual 11 -> Legacy / OEM -> Unassigned. Use Rule Suggestions for instant batch drafts or Ask AI VLM for hard rows.',
-    keywords: ['backfill', 'swapped', 'swap fix', 'nonmanual', 'legacy', 'oem', 'unassigned', 'rule suggestions', 'batch', 'approve'],
+      'Use the inline search + ERP Sub-Category filter to work in small focused batches. Work through Swapped -> Sync Conflicts -> Dup Clusters (click Scan Similar Items!) -> Non-Manual 11 -> Legacy / OEM -> Unassigned.',
+    keywords: ['backfill', 'swapped', 'swap fix', 'nonmanual', 'legacy', 'oem', 'unassigned', 'rule suggestions', 'batch', 'approve', 'scan similar'],
     sections: [
       {
-        heading: 'Recommended cleanup order',
-        steps: [
-          'Swapped: click Swap Fix to swap Short Name and Item Part No. in one click.',
-          'Sync Conflicts: open any conflicted row and allocate the next available running number (01–99).',
-          'Dup Clusters: compare clustered items and merge genuine duplicates inside ItemDetailDrawer.',
-          'Non-Manual 11, Legacy / OEM & Unassigned: click Rule Suggestions to generate instant 11-char previews for all visible rows.',
-          'Optionally select 10–25 tricky rows and click Ask AI VLM (requires VLM: READY).',
-          'Check verified rows and click Approve Selected to commit atomically.',
-        ],
+        heading: 'What each Backfill sub-tab is for',
+        table: {
+          headers: ['Sub-Tab', 'What It Holds', 'Recommended Action'],
+          rows: [
+            ['Swapped', 'Rows where Short Name and Part No. columns were swapped in ERP.', 'Click Swap Fix (1 click).'],
+            ['Sync Conflicts', 'Offline 11-char code collisions between two PCs.', 'Open row and allocate the next running number (01–99).'],
+            ['Dup Clusters', 'EXACT DUP + SAME FUNCTION clusters found by Scan Similar Items.', 'Compare side-by-side: Merge duplicates or click Not Same to dismiss.'],
+            ['Non-Manual 11', '11-char codes using non-manual prefixes (e.g., MTPC, ELEA, MEMI).', 'Click Rule Suggestions -> verify -> Approve Selected.'],
+            ['Legacy / OEM', 'Old hyphenated codes or OEM numbers in Part No. column.', 'Generate Rule Suggestions or Ask AI VLM -> Approve Selected.'],
+            ['Unassigned', 'Blank ERP part numbers waiting for official 11-char codes.', 'Filter by ERP Sub-Category -> Rule Suggestions -> Approve Selected.'],
+          ],
+        },
         callout: {
           kind: 'tip',
           title: 'Safe preview before commit',
@@ -263,7 +452,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
         },
       },
     ],
-    relatedIds: ['part-numbering-rules', 'erp-import-export', 'nas-sync-backups'],
+    relatedIds: ['smart-similarity', 'part-numbering-rules', 'erp-import-export'],
   },
   {
     id: 'erp-import-export',
@@ -368,8 +557,9 @@ export const HELP_ARTICLES: HelpArticle[] = [
       {
         heading: 'Frequently asked questions',
         bullets: [
-          'Do I lose registered items or photos when upgrading the app? No — data/ is marked onlyifdoesntexist + uninsneveruninstall in the Windows installer.',
-          'Does this app send company data to the internet? No — search, OCR, embeddings, backups, and sync run 100% locally / on your LAN.',
+          'Do I lose registered items or photos when upgrading the app? No — data/ is marked onlyifdoesntexist + uninsneveruninstall in the Windows installer, and in-app patches replace only JNP-ItemNumbering.exe, _internal/, ui/, and version.json.',
+          'How do I check for app updates? Click the Gear icon (top-right header) to open Settings & App Updates. Installed Windows EXEs silently check GitHub Releases, verify SHA-256, stage the ~50 MB app-only patch, and show a Restart to Update pill without touching AI models or data/.',
+          'Does this app send company data to the internet? No — search, OCR, embeddings, backups, and sync run 100% locally / on your LAN. Auto-update checks can be turned off in Settings & App Updates for air-gapped PCs.',
           'Can I edit a generated code before saving? Yes — Master, Group, Type, Spec, and Standardized Name are editable in DecisionView before commit.',
         ],
       },
@@ -406,8 +596,17 @@ export const HELP_ARTICLES: HelpArticle[] = [
         callout: {
           kind: 'note',
           title: 'Alternative: cloud build via GitHub Actions',
-          body: 'Trigger the manual workflow_dispatch job in .github/workflows/build-windows.yml to build on windows-latest and download the installer artifact directly.',
+          body: 'Trigger the manual workflow_dispatch job in .github/workflows/build-windows.yml to build Setup.exe + .bin slices plus the companion ~50 MB app patch and update-manifest.json.',
         },
+      },
+      {
+        heading: 'Automatic delta updates (~50 MB app-only patches)',
+        bullets: [
+          'Bump APP_VERSION in backend/app/version.py and push to main (or push a v* tag). .github/workflows/build-app-patch.yml builds and publishes JNP-AppPatch-vX.Y.Z.zip + update-manifest.json in ~2 minutes without re-downloading the 3.2 GB AI models.',
+          'Installed Windows PCs check GitHub Releases in the background, enforce HTTPS domain allowlisting + SHA-256 + zip-slip guards, take a WAL-safe pre-update DB backup, and show a Restart to Update pill when ready.',
+          'Air-gapped PCs can disable background checks in the Settings modal (Gear icon). Read-only admin installs disable silent self-overwrite and link directly to the GitHub Release page.',
+          'Only bump MODELS_VERSION when Qwen3-VL, mmproj, ONNX models, or llama-server.exe change — the app will prompt users for a full installer download.',
+        ],
       },
     ],
     relatedIds: ['getting-started', 'troubleshooting'],

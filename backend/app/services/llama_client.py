@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import io
 import json
 import logging
 import re
@@ -14,6 +15,7 @@ import time
 from typing import Any, Callable
 
 import httpx
+from PIL import Image
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +32,8 @@ Analyze the item description and/or photo(s). Return ONLY valid JSON with these 
   "material": "material (e.g. UPVC, DI, MS, GI, SS) or empty string",
   "ocr_text": "verbatim text read from labels/stamps/boxes or empty string",
   "visual_caption": "concise 1-sentence physical description",
+  "functional_purpose": "plain-English description of what this item does / where it is used (e.g. Vehicle GPS tracking telematics device)",
+  "search_aliases": ["3 to 6 alternative common names/terms people use for this same item"],
   "suggested_master": "one of AS,CH,EL,EQ,FC,LB,MN,MT,ME,SF,SP,TL,VH",
   "suggested_group": "approved 2-letter dependent group under suggested_master, or empty string if CH/unsure",
   "suggested_type": "2-letter uppercase item type hint",
@@ -39,6 +43,8 @@ Analyze the item description and/or photo(s). Return ONLY valid JSON with these 
 
 def _extract_json_object(text: str) -> dict[str, Any]:
     cleaned = text.strip()
+    # Strip <think>...</think> blocks emitted by Qwen3 reasoning variants
+    cleaned = re.sub(r"<think>[\s\S]*?</think>", "", cleaned, flags=re.IGNORECASE).strip()
     cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
     cleaned = re.sub(r"\s*```$", "", cleaned)
     try:
@@ -53,6 +59,19 @@ def _extract_json_object(text: str) -> dict[str, Any]:
         if isinstance(obj, dict):
             return obj
     raise ValueError("Model did not return a valid JSON object.")
+
+
+def _shrink_for_vlm(raw_bytes: bytes, max_px: int = 1024) -> bytes:
+    """Resize large photos before base64 encoding to prevent context overflow & speed up CPU OCR."""
+    try:
+        img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+        if max(img.size) > max_px:
+            img.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=82, optimize=True)
+        return buf.getvalue()
+    except Exception:
+        return raw_bytes
 
 
 class LlamaServerClient:
@@ -144,7 +163,8 @@ class LlamaServerClient:
         )
         content.append({"type": "text", "text": prompt_text})
         for raw in (images_bytes or [])[:3]:
-            b64 = base64.b64encode(raw).decode("ascii")
+            shrunk = _shrink_for_vlm(raw, max_px=1024)
+            b64 = base64.b64encode(shrunk).decode("ascii")
             content.append({
                 "type": "image_url",
                 "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
@@ -153,7 +173,7 @@ class LlamaServerClient:
         payload = {
             "model": self.model_name,
             "temperature": 0.1,
-            "max_tokens": 512,
+            "max_tokens": 640,
             "messages": [
                 {"role": "system", "content": EXTRACT_SYSTEM_PROMPT},
                 {"role": "user", "content": content},
@@ -163,9 +183,12 @@ class LlamaServerClient:
             try:
                 async with httpx.AsyncClient(timeout=self.timeout_sec) as client:
                     resp = await client.post(f"{self.base_url}/v1/chat/completions", json=payload)
-                    resp.raise_for_status()
+                    if resp.status_code >= 400:
+                        snippet = resp.text[:200].replace("\n", " ")
+                        raise RuntimeError(f"llama-server HTTP {resp.status_code}: {snippet}")
                     data = resp.json()
-                    text = data["choices"][0]["message"]["content"]
+                    msg = data["choices"][0]["message"]
+                    text = msg.get("content") or msg.get("reasoning_content") or ""
                     parsed = _extract_json_object(text)
                     self._record_success()
                     return parsed

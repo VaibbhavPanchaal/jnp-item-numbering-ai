@@ -6,12 +6,13 @@ import {
   BookOpen,
   CheckCircle2,
   Clock,
+  Compass,
   Info,
   Lightbulb,
   Search,
   X,
 } from 'lucide-react';
-import { HELP_ARTICLES, type HelpArticle, type HelpNavTarget } from '../data/helpArticles';
+import { APP_TAB_GUIDES, HELP_ARTICLES, type HelpArticle, type HelpNavTarget } from '../data/helpArticles';
 
 interface Props {
   onNavigateTab: (tab: HelpNavTarget) => void;
@@ -66,7 +67,7 @@ export function HelpPanel({ onNavigateTab }: Props) {
               <span className="chip ok">Offline Ready</span>
             </div>
             <div className="text-sm muted" style={{ marginTop: 4 }}>
-              How can we help you today? Search guides for numbering rules, photos, backfill, NAS sync, and troubleshooting.
+              See what every tab does, learn Categories &amp; Sub-Categories, Auto Similarity, AI/Photo search, Backfill, and Sync.
             </div>
           </div>
           {activeArticle && (
@@ -85,7 +86,7 @@ export function HelpPanel({ onNavigateTab }: Props) {
             <input
               className="input"
               style={{ paddingLeft: 38, height: 44 }}
-              placeholder="Search help articles (e.g., swapped, brand override, OPC 53, NAS sync, SmartScreen)…"
+              placeholder="Search help articles (e.g., subcategory, duct tape, teltonika, filter, photo, AI index, NAS sync)…"
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
@@ -102,37 +103,77 @@ export function HelpPanel({ onNavigateTab }: Props) {
       </section>
 
       {!activeArticle ? (
-        /* Help Center Landing Cards */
-        <section className="stack">
-          <div className="text-xs muted" style={{ fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-            {query.trim() ? `Matching Articles (${filtered.length})` : `Browse Topics (${HELP_ARTICLES.length})`}
-          </div>
-          <div className="help-grid">
-            {filtered.map((art) => (
-              <button
-                key={art.id}
-                className="glass-card kpi-card stack"
-                style={{ padding: 18, gap: 8 }}
-                onClick={() => setActiveId(art.id)}
-              >
-                <div className="between" style={{ width: '100%' }}>
-                  <span className="chip info">{art.category}</span>
-                  <span className="text-xs muted row" style={{ gap: 4 }}>
-                    <Clock size={11} /> {art.readTime}
-                  </span>
+        <div className="stack" style={{ gap: 20 }}>
+          {/* Visual Tab-by-Tab App Tour */}
+          {!query.trim() && (
+            <section className="stack" style={{ gap: 10 }}>
+              <div className="row" style={{ gap: 6 }}>
+                <Compass size={15} color="var(--accent)" />
+                <div className="text-xs muted" style={{ fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  App Tabs Guide — What Each Tab Is Used For ({APP_TAB_GUIDES.length} Tabs)
                 </div>
-                <div style={{ fontSize: 16, fontWeight: 700, letterSpacing: '-0.01em' }}>{art.title}</div>
-                <div className="text-sm muted" style={{ fontWeight: 400, lineHeight: 1.45 }}>{art.summary}</div>
-                <div className="text-xs" style={{ color: 'var(--accent)', fontWeight: 600, marginTop: 4 }}>
-                  Read article →
-                </div>
-              </button>
-            ))}
-          </div>
-          {filtered.length === 0 && (
-            <div className="glass-card muted text-sm">No help articles match "{query}". Try simpler keywords like "sync", "photo", or "backup".</div>
+              </div>
+              <div className="help-grid">
+                {APP_TAB_GUIDES.map((t) => (
+                  <div key={t.tabKey} className="glass-card stack" style={{ padding: 16, gap: 8 }}>
+                    <div className="between">
+                      <span className="chip info" style={{ fontWeight: 700 }}>{t.label}</span>
+                      <span className="text-xs muted">{t.whenToUse}</span>
+                    </div>
+                    <div className="text-sm" style={{ fontWeight: 600, lineHeight: 1.4 }}>{t.usedFor}</div>
+                    <div className="text-xs muted" style={{ lineHeight: 1.45 }}>
+                      <b>Key tools:</b> {t.keyControls}
+                    </div>
+                    <div className="row" style={{ gap: 6, marginTop: 4 }}>
+                      {t.navigable && t.tabKey !== 'help' && (
+                        <button className="btn btn-primary btn-sm" onClick={() => onNavigateTab(t.tabKey as HelpNavTarget)}>
+                          Open {t.label} <ArrowRight size={12} />
+                        </button>
+                      )}
+                      {t.articleId && (
+                        <button className="btn btn-sm" onClick={() => setActiveId(t.articleId!)}>
+                          How to use →
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
           )}
-        </section>
+
+          {/* Help Center Detailed Articles */}
+          <section className="stack">
+            <div className="text-xs muted" style={{ fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              {query.trim() ? `Matching Articles (${filtered.length})` : `Browse All Guides (${HELP_ARTICLES.length})`}
+            </div>
+            <div className="help-grid">
+              {filtered.map((art) => (
+                <button
+                  key={art.id}
+                  className="glass-card kpi-card stack"
+                  style={{ padding: 18, gap: 8 }}
+                  onClick={() => setActiveId(art.id)}
+                >
+                  <div className="between" style={{ width: '100%' }}>
+                    <span className="chip info">{art.category}</span>
+                    <span className="text-xs muted row" style={{ gap: 4 }}>
+                      <Clock size={11} /> {art.readTime}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 16, fontWeight: 700, letterSpacing: '-0.01em' }}>{art.title}</div>
+                  <div className="text-sm muted" style={{ fontWeight: 400, lineHeight: 1.45 }}>{art.summary}</div>
+                  <div className="text-xs" style={{ color: 'var(--accent)', fontWeight: 600, marginTop: 4 }}>
+                    Read article →
+                  </div>
+                </button>
+              ))}
+            </div>
+            {filtered.length === 0 && (
+              <div className="glass-card muted text-sm">No help articles match "{query}". Try simpler keywords like "subcategory", "similarity", "photo", or "sync".</div>
+            )}
+          </section>
+        </div>
       ) : (
         /* Microsoft Learn-style Article Reader with Left Sidebar */
         <div className="help-layout">

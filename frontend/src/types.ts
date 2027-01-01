@@ -69,6 +69,12 @@ export interface Item {
   needs_rename_note: boolean;
   dup_cluster_id: string | null;
   needs_erp_export: boolean;
+  erp_sync_status?: 'SYNCED' | 'PENDING_ADD' | 'PENDING_UPDATE' | 'ADDED_TO_ERP';
+  erp_checklist?: Record<string, boolean>;
+  erp_added_at?: string | null;
+  erp_remind_after?: string | null;
+  is_overdue?: boolean;
+  is_snoozed?: boolean;
   is_brand_override: boolean;
   curated_by_user: boolean;
   merged_into_id: string | null;
@@ -78,6 +84,17 @@ export interface Item {
   aliases: string[];
   images: ItemImage[];
   code_history?: CodeHistoryEntry[];
+  match_source?: 'OFFICIAL' | 'SUGGESTED' | 'NONE';
+  suggested_master?: string | null;
+  suggested_group?: string | null;
+  dup_cluster_type?: string | null;
+  dup_cluster_reason?: string | null;
+}
+
+export interface FunctionalMatchInfo {
+  concept_code: string;
+  label: string;
+  caution_note: string;
 }
 
 export interface SearchResult {
@@ -86,6 +103,7 @@ export interface SearchResult {
   scores: { exact: number; lexical: number; text_vec: number; image_vec: number };
   match_reason: string;
   brand_only_diff: boolean;
+  functional_match?: FunctionalMatchInfo | null;
 }
 
 export interface CodePreview {
@@ -109,12 +127,98 @@ export interface AnalysisResult {
   reason: string;
   standardized_name: string;
   brand_warning: boolean;
+  similarity_warning?: boolean;
+  similarity_note?: string | null;
+  image_index_count?: number;
   escalation_hint: string | null;
   suggested_master: string | null;
   suggested_group: string | null;
   code_preview: CodePreview | null;
   candidates: SearchResult[];
   extracted: Record<string, unknown> | null;
+}
+
+export interface SimilarityMatch {
+  item_id: string;
+  erp_id: string | null;
+  part_no: string | null;
+  part_no_status: PartNoStatus;
+  standardized_name: string;
+  item_group_erp: string | null;
+  parent_group_erp: string | null;
+  master_code: string | null;
+  group_code: string | null;
+  brand: string | null;
+  score: number;
+  match_type: 'FUNCTIONAL' | 'SEMANTIC';
+  concept_code: string | null;
+  concept_label: string | null;
+  caution_note: string;
+  same_category: boolean;
+  reason: string;
+}
+
+export interface FunctionalConcept {
+  concept_code: string;
+  label: string;
+  terms: string[];
+  category_hint: string;
+  caution_note: string;
+  updated_at?: string;
+}
+
+export interface FacetOption {
+  value: string;
+  label: string;
+  item_count: number;
+}
+
+export interface ErpSubCategoryFacet {
+  name: string;
+  parent_group: string;
+  item_count: number;
+  suggested_master: string | null;
+  suggested_group: string | null;
+}
+
+export interface TaxonomyFacets {
+  masters: {
+    code: string;
+    name: string;
+    color_hex: string;
+    has_subcategories: boolean;
+    official_count: number;
+    suggested_count: number;
+    total_count: number;
+    groups: {
+      master_code: string;
+      group_code: string;
+      name: string;
+      official_count: number;
+      suggested_count: number;
+      total_count: number;
+    }[];
+  }[];
+  parent_groups: FacetOption[];
+  item_groups: ErpSubCategoryFacet[];
+  item_types: FacetOption[];
+  flags: {
+    has_photo: number;
+    swapped: number;
+    duplicates: number;
+    needs_export: number;
+    placeholders: number;
+    needs_rename: number;
+  };
+}
+
+export interface CatalogFilterPreset {
+  master?: string;
+  group?: string;
+  parentGroup?: string;
+  itemGroup?: string;
+  partNoStatus?: string;
+  taxonomyMode?: 'include_suggested' | 'official';
 }
 
 export interface SubCategory {
@@ -137,23 +241,69 @@ export interface DeviceConfig {
   operator_name: string;
   nas_sync_path: string;
   theme: 'system' | 'light' | 'dark';
+  auto_check_updates?: boolean;
+  skipped_update_version?: string;
+}
+
+export interface AvailableUpdate {
+  version: string;
+  tag: string;
+  models_version: number;
+  update_kind: 'app_patch' | 'full_installer_required' | 'none';
+  patch_url: string | null;
+  patch_sha256: string | null;
+  patch_size_bytes: number;
+  full_release_url: string;
+  release_notes: string;
+  published_at: string;
+}
+
+export interface UpdateStatus {
+  current_version: string;
+  models_version: number;
+  repo: string;
+  is_frozen: boolean;
+  app_dir_writable: boolean;
+  auto_check_updates: boolean;
+  skipped_update_version: string;
+  checking: boolean;
+  last_check_at: string;
+  last_error: string | null;
+  available_update: AvailableUpdate | null;
+  show_notification: boolean;
+  download_state: 'idle' | 'downloading' | 'verifying' | 'staged' | 'applying' | 'error';
+  download_error: string | null;
+  progress_percent: number;
+  downloaded_bytes: number;
+  total_bytes: number;
+  staged_version: string | null;
+  last_apply_result: { status: string; version: string; error?: string } | null;
 }
 
 export interface HealthData {
   status: string;
+  app_version?: string;
+  models_version?: number;
   device: DeviceConfig;
   data_dir: string;
   db_path: string;
   sqlite_vec: boolean;
   vlm: { state: string; model: string; url: string | null; detail?: string };
+  llama_assets_present?: boolean;
   onnx: {
     disabled: boolean;
     text_ready: boolean;
     vision_ready: boolean;
+    text_error?: string | null;
+    vision_error?: string | null;
+    text_vec_count?: number;
+    image_vec_count?: number;
+    images_count?: number;
     text_model: string;
     vision_model: string;
     sqlite_vec: boolean;
   };
+  index_job?: { running: boolean; last_result: Record<string, unknown> | null };
   stats: {
     total: number;
     active: number;
@@ -167,6 +317,9 @@ export interface HealthData {
     dup_items: number;
     dup_clusters: number;
     needs_erp_export: number;
+    erp_pending_new?: number;
+    erp_pending_update?: number;
+    erp_pending_overdue?: number;
     placeholders: number;
     open_escalations: number;
     backfill_total: number;

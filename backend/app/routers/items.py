@@ -19,11 +19,16 @@ from app.models.jnp_code import (
     standardize_item_name,
 )
 from app.schemas import (
+    AddAliasRequest,
     AssignCodeRequest,
     BackfillCommitRequest,
+    DismissPairRequest,
+    ErpChecklistUpdateRequest,
     ItemCreateRequest,
     ItemUpdateRequest,
+    MarkErpAddedRequest,
     MergeItemsRequest,
+    SimilarityCheckRequest,
 )
 from app.services.erp_import_service import rule_suggest_for_item
 from app.services.onnx_embedder import (
@@ -33,6 +38,13 @@ from app.services.onnx_embedder import (
     upsert_text_vector,
 )
 from app.services.search_service import row_to_item_dict, rows_to_item_dicts
+from app.services.similarity_service import (
+    dismiss_similarity_pair,
+    find_similar_items,
+    infer_official_pair_for_row,
+    load_nonmanual_map,
+    scan_similar_clusters,
+)
 from app.services.storage import InvalidUploadError, safe_resolve_under, save_item_image
 
 router = APIRouter(prefix="/api", tags=["items"])
@@ -57,9 +69,18 @@ def list_items(
     queue: str | None = None,
     master_code: str | None = None,
     group_code: str | None = None,
+    parent_group_erp: str | None = None,
+    item_group_erp: str | None = None,
+    item_type_erp: str | None = None,
+    taxonomy_mode: str = "include_suggested",
     part_no_status: str | None = None,
     record_status: str = "ACTIVE",
     needs_erp_export: bool | None = None,
+    has_photo: bool | None = None,
+    swapped: bool | None = None,
+    is_dup: bool | None = None,
+    is_placeholder: bool | None = None,
+    needs_rename: bool | None = None,
     q: str | None = None,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
@@ -92,33 +113,142 @@ def list_items(
             clauses.append("part_no_status = ?")
             params.append(part_no_status.upper())
 
-    if master_code:
-        clauses.append("master_code = ?")
-        params.append(master_code.upper())
-    if group_code:
-        clauses.append("group_code = ?")
-        params.append(group_code.upper())
+    if parent_group_erp:
+        if parent_group_erp == "__NONE__":
+            clauses.append("(parent_group_erp IS NULL OR trim(parent_group_erp) = '')")
+        else:
+            clauses.append("upper(parent_group_erp) = ?")
+            params.append(parent_group_erp.upper().strip())
+    if item_group_erp:
+        clauses.append("upper(item_group_erp) = ?")
+        params.append(item_group_erp.upper().strip())
+    if item_type_erp:
+        if item_type_erp == "__NONE__":
+            clauses.append("(item_type_erp IS NULL OR trim(item_type_erp) = '')")
+        else:
+            clauses.append("upper(item_type_erp) = ?")
+            params.append(item_type_erp.upper().strip())
+
     if needs_erp_export is not None:
         clauses.append("needs_erp_export = ?")
         params.append(1 if needs_erp_export else 0)
-    if q and q.strip():
-        like = f"%{q.strip().upper()}%"
-        clauses.append(
-            "(upper(name) LIKE ? OR part_no LIKE ? OR legacy_part_no LIKE ? OR oem_part_no LIKE ? OR erp_id = ? OR upper(item_group_erp) LIKE ?)"
-        )
-        params.extend([like, like, like, like, q.strip(), like])
+    if has_photo is True:
+        clauses.append("EXISTS (SELECT 1 FROM item_images im WHERE im.item_id = items.id AND im.deleted_at IS NULL)")
+    elif has_photo is False:
+        clauses.append("NOT EXISTS (SELECT 1 FROM item_images im WHERE im.item_id = items.id AND im.deleted_at IS NULL)")
+    if swapped is True:
+        clauses.append("swapped_short_flag = 1")
+    if is_dup is True:
+        clauses.append("dup_cluster_id IS NOT NULL")
+    if is_placeholder is True:
+        clauses.append("is_placeholder = 1")
+    if needs_rename is True:
+        clauses.append("needs_rename_note = 1")
 
-    where_sql = " WHERE " + " AND ".join(clauses)
-    total = int(conn.execute(f"SELECT COUNT(*) FROM items{where_sql}", params).fetchone()[0])
-    rows = conn.execute(
-        f"SELECT * FROM items{where_sql} ORDER BY COALESCE(dup_cluster_id, ''), name LIMIT ? OFFSET ?",
-        [*params, limit, offset],
-    ).fetchall()
+    # Multi-token AND search across all item identifiers, ERP hierarchy, brand, and aliases
+    if q and q.strip():
+        tokens = [t.strip().upper() for t in q.strip().split() if t.strip()]
+        for tok in tokens[:6]:
+            like = f"%{tok}%"
+            clauses.append(
+                """(upper(name) LIKE ? OR upper(standardized_name) LIKE ? OR upper(normalized_name) LIKE ?
+                    OR upper(COALESCE(short_name,'')) LIKE ? OR COALESCE(part_no,'') LIKE ?
+                    OR upper(COALESCE(legacy_part_no,'')) LIKE ? OR upper(COALESCE(oem_part_no,'')) LIKE ?
+                    OR erp_id = ? OR upper(COALESCE(hsn_code,'')) LIKE ? OR upper(COALESCE(brand,'')) LIKE ?
+                    OR upper(COALESCE(item_group_erp,'')) LIKE ? OR upper(COALESCE(parent_group_erp,'')) LIKE ?
+                    OR upper(COALESCE(item_type_erp,'')) LIKE ?
+                    OR EXISTS (SELECT 1 FROM item_aliases al WHERE al.item_id = items.id AND al.deleted_at IS NULL AND upper(al.alias) LIKE ?))"""
+            )
+            params.extend([like, like, like, like, like, like, like, tok, like, like, like, like, like, like])
+
+    nonmanual_map = load_nonmanual_map(conn)
+    mt_f = master_code.upper().strip() if master_code else None
+    gr_f = group_code.upper().strip() if group_code else None
+    use_suggested = taxonomy_mode != "official"
+
+    if (mt_f or gr_f) and not use_suggested:
+        if mt_f:
+            clauses.append("master_code = ?")
+            params.append(mt_f)
+        if gr_f:
+            clauses.append("group_code = ?")
+            params.append(gr_f)
+        where_sql = " WHERE " + " AND ".join(clauses)
+        total = int(conn.execute(f"SELECT COUNT(*) FROM items{where_sql}", params).fetchone()[0])
+        rows = conn.execute(
+            f"SELECT * FROM items{where_sql} ORDER BY COALESCE(dup_cluster_id, ''), name LIMIT ? OFFSET ?",
+            [*params, limit, offset],
+        ).fetchall()
+    elif mt_f or gr_f:
+        # include_suggested mode (default): Official matches + ERP/non-manual suggested unnumbered items
+        where_sql = " WHERE " + " AND ".join(clauses)
+        cand_rows = conn.execute(
+            f"SELECT * FROM items{where_sql} ORDER BY (master_code IS NOT NULL) DESC, COALESCE(dup_cluster_id, ''), name",
+            params,
+        ).fetchall()
+        matched_rows: list[sqlite3.Row] = []
+        for r in cand_rows:
+            inf_mt, inf_gr, _ = infer_official_pair_for_row(r, nonmanual_map)
+            if mt_f and inf_mt != mt_f:
+                continue
+            if gr_f and inf_gr != gr_f:
+                continue
+            matched_rows.append(r)
+        total = len(matched_rows)
+        rows = matched_rows[offset : offset + limit]
+    else:
+        where_sql = " WHERE " + " AND ".join(clauses)
+        total = int(conn.execute(f"SELECT COUNT(*) FROM items{where_sql}", params).fetchone()[0])
+        rows = conn.execute(
+            f"SELECT * FROM items{where_sql} ORDER BY COALESCE(dup_cluster_id, ''), name LIMIT ? OFFSET ?",
+            [*params, limit, offset],
+        ).fetchall()
+
+    items_out = rows_to_item_dicts(conn, rows, include_images=True)
+    cluster_ids = sorted({str(r["dup_cluster_id"]) for r in rows if r["dup_cluster_id"]})
+    cluster_map: dict[str, dict[str, Any]] = {}
+    if cluster_ids:
+        ph = ",".join("?" for _ in cluster_ids)
+        for cr in conn.execute(
+            f"SELECT id, cluster_type, reason FROM duplicate_clusters WHERE id IN ({ph})",
+            cluster_ids,
+        ).fetchall():
+            cluster_map[str(cr["id"])] = {"cluster_type": cr["cluster_type"] or "EXACT", "reason": cr["reason"] or ""}
+    for r, d in zip(rows, items_out):
+        inf_mt, inf_gr, src = infer_official_pair_for_row(r, nonmanual_map)
+        d["match_source"] = src
+        d["suggested_master"] = inf_mt
+        d["suggested_group"] = inf_gr
+        if r["dup_cluster_id"] and str(r["dup_cluster_id"]) in cluster_map:
+            cm = cluster_map[str(r["dup_cluster_id"])]
+            d["dup_cluster_type"] = cm["cluster_type"]
+            d["dup_cluster_reason"] = cm["reason"]
+
+    # Compute suggested unnumbered count when in strict official mode so UI can offer 1-click switch
+    suggested_extra = 0
+    if (mt_f or gr_f) and not use_suggested:
+        base_clauses = [c for c in clauses if c not in ("master_code = ?", "group_code = ?")]
+        # Simple count of active items with master_code IS NULL matching suggested pair
+        extra_rows = conn.execute(
+            "SELECT master_code, group_code, legacy_part_no, item_group_erp FROM items WHERE deleted_at IS NULL AND record_status='ACTIVE' AND master_code IS NULL"
+        ).fetchall()
+        for er in extra_rows:
+            inf_mt, inf_gr, src = infer_official_pair_for_row(er, nonmanual_map)
+            if src != "SUGGESTED":
+                continue
+            if mt_f and inf_mt != mt_f:
+                continue
+            if gr_f and inf_gr != gr_f:
+                continue
+            suggested_extra += 1
+
     return {
         "total": total,
         "limit": limit,
         "offset": offset,
-        "items": rows_to_item_dicts(conn, rows, include_images=True),
+        "taxonomy_mode": taxonomy_mode,
+        "suggested_unnumbered_count": suggested_extra,
+        "items": items_out,
     }
 
 
@@ -145,6 +275,8 @@ def create_item(request: Request, body: ItemCreateRequest):
     st = request.app.state.ctx
     if body.brand_override and not (body.override_reason or "").strip():
         raise HTTPException(status_code=400, detail="Rule 06 brand override requires a short reason.")
+    if body.similarity_override and not (body.similarity_override_reason or "").strip():
+        raise HTTPException(status_code=400, detail="Similarity override requires a short reason explaining why the item differs.")
 
     now = utc_now_iso()
     item_id = new_uuid()
@@ -162,30 +294,37 @@ def create_item(request: Request, body: ItemCreateRequest):
                     id, erp_id, part_no, legacy_part_no, oem_part_no, short_name,
                     name, standardized_name, normalized_name,
                     master_code, group_code, type_code, spec_code, run_no,
-                    item_group_erp, primary_uom, alt_uoms_json, hsn_code,
+                    tax_name, item_type_erp, item_group_erp, parent_group_erp,
+                    primary_uom, alt_uoms_json, hsn_code, purchase_account,
                     brand, attributes_json, ai_caption,
                     record_status, part_no_status,
-                    needs_erp_export, is_brand_override, curated_by_user,
+                    needs_erp_export, erp_sync_status, erp_checklist_json,
+                    is_brand_override, curated_by_user,
                     part_no_assigned_at, origin_pc_id, updated_at, sync_version
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 'OFFICIAL_11', 1, ?, 1, ?, ?, ?, 1)""",
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 'OFFICIAL_11', 1, ?, '{}', ?, 1, ?, ?, ?, 1)""",
                 (
                     item_id,
-                    body.erp_id or None,
+                    body.erp_id.strip() if body.erp_id and body.erp_id.strip() else None,
                     code,
                     body.legacy_part_no or None,
-                    body.oem_part_no or None,
-                    body.short_name or None,
+                    body.oem_part_no.upper().strip() if body.oem_part_no else None,
+                    body.short_name.upper().strip() if body.short_name else None,
                     body.name.strip(),
                     std_name,
                     norm_name,
                     mt, gr, tp, sp, rn,
-                    body.item_group_erp or None,
+                    body.tax_name.strip() if body.tax_name and body.tax_name.strip() else None,
+                    body.item_type_erp.strip() if body.item_type_erp and body.item_type_erp.strip() else None,
+                    body.item_group_erp.strip() if body.item_group_erp and body.item_group_erp.strip() else None,
+                    body.parent_group_erp.strip() if body.parent_group_erp and body.parent_group_erp.strip() else None,
                     body.primary_uom.upper().strip() if body.primary_uom else None,
                     json.dumps([u.upper().strip() for u in body.alt_uoms if u.strip()]),
-                    body.hsn_code or None,
+                    body.hsn_code.strip() if body.hsn_code and body.hsn_code.strip() else None,
+                    body.purchase_account.strip() if body.purchase_account and body.purchase_account.strip() else None,
                     body.brand.upper().strip() if body.brand else None,
                     json.dumps(body.attributes or {}),
                     body.ai_caption or None,
+                    "PENDING_ADD" if not (body.erp_id and body.erp_id.strip()) else "PENDING_UPDATE",
                     1 if body.brand_override else 0,
                     now,
                     st.device_config["origin_pc_id"],
@@ -211,15 +350,20 @@ def create_item(request: Request, body: ItemCreateRequest):
                     now,
                 ),
             )
-            if body.brand_override:
+            if body.brand_override or body.similarity_override:
+                reason_joined = " | ".join(
+                    p for p in [body.override_reason, body.similarity_override_reason] if p and p.strip()
+                )
                 st.conn.execute(
                     """INSERT INTO ai_decisions_log(
                         id, query_text, outcome, selected_item_id, assigned_part_no,
-                        brand_override, override_reason, operator_name, origin_pc_id, created_at
-                    ) VALUES (?, ?, 'NEW_PROPOSAL', ?, ?, 1, ?, ?, ?, ?)""",
+                        brand_override, similarity_override, override_reason, operator_name, origin_pc_id, created_at
+                    ) VALUES (?, ?, 'NEW_PROPOSAL', ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         new_uuid(), body.name, item_id, code,
-                        body.override_reason, st.device_config["operator_name"],
+                        1 if body.brand_override else 0,
+                        1 if body.similarity_override else 0,
+                        reason_joined, st.device_config["operator_name"],
                         st.device_config["origin_pc_id"], now,
                     ),
                 )
@@ -253,17 +397,30 @@ def update_item(request: Request, item_id: str, body: ItemUpdateRequest):
     new_alt_uoms = json.dumps([u.upper().strip() for u in body.alt_uoms if u.strip()]) if body.alt_uoms is not None else row["alt_uoms_json"]
     new_attrs = json.dumps(body.attributes) if body.attributes is not None else row["attributes_json"]
 
+    new_erp_id = body.erp_id.strip() if body.erp_id is not None and body.erp_id.strip() else row["erp_id"]
+    if body.erp_id is not None and body.erp_id.strip() and body.erp_id.strip() != row["erp_id"]:
+        dup_erp = st.conn.execute("SELECT id FROM items WHERE erp_id=? AND id!=?", (new_erp_id, item_id)).fetchone()
+        if dup_erp:
+            raise HTTPException(status_code=409, detail=f"ERP ID '{new_erp_id}' already belongs to another item.")
+    next_sync_status = (
+        row["erp_sync_status"]
+        if row["erp_sync_status"] in ("PENDING_ADD", "PENDING_UPDATE")
+        else ("PENDING_ADD" if not new_erp_id else "PENDING_UPDATE")
+    )
+
     with write_tx(st.conn):
         st.conn.execute(
             """UPDATE items SET
-                name=?, standardized_name=?, normalized_name=?,
+                erp_id=?, name=?, standardized_name=?, normalized_name=?,
                 short_name=?, oem_part_no=?, primary_uom=?, alt_uoms_json=?,
-                hsn_code=?, brand=?, attributes_json=?, ai_caption=?,
+                hsn_code=?, item_group_erp=?, parent_group_erp=?, item_type_erp=?,
+                tax_name=?, purchase_account=?, brand=?, attributes_json=?, ai_caption=?,
                 record_status=?, needs_rename_note=0,
-                needs_erp_export=1, curated_by_user=1,
+                needs_erp_export=1, erp_sync_status=?, curated_by_user=1,
                 origin_pc_id=?, updated_at=?, sync_version=sync_version+1
                WHERE id=?""",
             (
+                new_erp_id,
                 new_name,
                 new_std,
                 new_norm,
@@ -272,10 +429,16 @@ def update_item(request: Request, item_id: str, body: ItemUpdateRequest):
                 body.primary_uom.upper().strip() if body.primary_uom is not None else row["primary_uom"],
                 new_alt_uoms,
                 body.hsn_code if body.hsn_code is not None else row["hsn_code"],
+                body.item_group_erp.strip() if body.item_group_erp is not None else row["item_group_erp"],
+                body.parent_group_erp.strip() if body.parent_group_erp is not None else row["parent_group_erp"],
+                body.item_type_erp.strip() if body.item_type_erp is not None else row["item_type_erp"],
+                body.tax_name.strip() if body.tax_name is not None else row["tax_name"],
+                body.purchase_account.strip() if body.purchase_account is not None else row["purchase_account"],
                 body.brand.upper().strip() if body.brand is not None else row["brand"],
                 new_attrs,
                 body.ai_caption if body.ai_caption is not None else row["ai_caption"],
                 body.record_status or row["record_status"],
+                next_sync_status,
                 st.device_config["origin_pc_id"],
                 now,
                 item_id,
@@ -476,6 +639,91 @@ def merge_items(request: Request, body: MergeItemsRequest):
     return row_to_item_dict(st.conn, st.conn.execute("SELECT * FROM items WHERE id=?", (body.keep_id,)).fetchone())
 
 
+@router.patch("/items/{item_id}/erp-checklist")
+def update_erp_checklist(request: Request, item_id: str, body: ErpChecklistUpdateRequest):
+    st = request.app.state.ctx
+    row = st.conn.execute("SELECT * FROM items WHERE id=? AND deleted_at IS NULL", (item_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Item not found.")
+    try:
+        cur_cl = json.loads(row["erp_checklist_json"] or "{}")
+    except Exception:
+        cur_cl = {}
+    for k, v in body.checklist.items():
+        cur_cl[str(k)[:40]] = bool(v)
+
+    new_erp_id = row["erp_id"]
+    if body.erp_id is not None:
+        cleaned = body.erp_id.strip()
+        if cleaned:
+            dup = st.conn.execute("SELECT id FROM items WHERE erp_id=? AND id!=?", (cleaned, item_id)).fetchone()
+            if dup:
+                raise HTTPException(status_code=409, detail=f"ERP ID '{cleaned}' already belongs to another item.")
+            new_erp_id = cleaned
+
+    remind_val = body.remind_after if body.remind_after is not None else row["erp_remind_after"]
+    with write_tx(st.conn):
+        st.conn.execute(
+            "UPDATE items SET erp_checklist_json=?, erp_id=?, erp_remind_after=?, updated_at=? WHERE id=?",
+            (json.dumps(cur_cl), new_erp_id, remind_val or None, utc_now_iso(), item_id),
+        )
+        upsert_item_fts(st.conn, item_id)
+    updated = st.conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+    return row_to_item_dict(st.conn, updated)
+
+
+@router.post("/items/{item_id}/mark-erp-added")
+def mark_erp_added(request: Request, item_id: str, body: MarkErpAddedRequest):
+    st = request.app.state.ctx
+    row = st.conn.execute("SELECT * FROM items WHERE id=? AND deleted_at IS NULL", (item_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Item not found.")
+    final_erp_id = (body.erp_id or "").strip() or (row["erp_id"] or "").strip()
+    # Locked /grill-me decision: Nway ERP ID is REQUIRED for single new (PENDING_ADD) items!
+    if row["erp_sync_status"] == "PENDING_ADD" and not final_erp_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Enter the newly assigned Nway ERP ID before marking this new item as Added to Nway ERP.",
+        )
+    if final_erp_id and final_erp_id != row["erp_id"]:
+        dup = st.conn.execute("SELECT id FROM items WHERE erp_id=? AND id!=?", (final_erp_id, item_id)).fetchone()
+        if dup:
+            raise HTTPException(status_code=409, detail=f"ERP ID '{final_erp_id}' already belongs to another item.")
+
+    try:
+        cur_cl = json.loads(row["erp_checklist_json"] or "{}")
+    except Exception:
+        cur_cl = {}
+    cur_cl["entered_in_nway"] = True
+    now = utc_now_iso()
+    with write_tx(st.conn):
+        st.conn.execute(
+            """UPDATE items SET
+                erp_id=?, needs_erp_export=0, erp_sync_status='ADDED_TO_ERP',
+                erp_checklist_json=?, erp_added_at=?, erp_remind_after=NULL,
+                updated_at=?, sync_version=sync_version+1
+               WHERE id=?""",
+            (final_erp_id or None, json.dumps(cur_cl), now, now, item_id),
+        )
+        st.conn.execute(
+            """INSERT INTO item_code_history(id, item_id, old_code, new_code, action, reason, operator_name, pc_id, changed_at)
+               VALUES (?, ?, ?, ?, 'ERP_ADDED', ?, ?, ?, ?)""",
+            (
+                new_uuid(),
+                item_id,
+                row["part_no"],
+                final_erp_id or row["part_no"],
+                (body.note or f"Confirmed entered into Nway ERP (ID: {final_erp_id or 'existing'})").strip()[:200],
+                st.device_config["operator_name"],
+                st.device_config["origin_pc_id"],
+                now,
+            ),
+        )
+        upsert_item_fts(st.conn, item_id)
+    updated = st.conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+    return row_to_item_dict(st.conn, updated)
+
+
 @router.patch("/duplicates/{cluster_id}")
 def dismiss_cluster(request: Request, cluster_id: str):
     conn = request.app.state.ctx.conn
@@ -484,6 +732,69 @@ def dismiss_cluster(request: Request, cluster_id: str):
         conn.execute("UPDATE duplicate_clusters SET status='DISMISSED', updated_at=? WHERE id=?", (now, cluster_id))
         conn.execute("UPDATE items SET dup_cluster_id=NULL WHERE dup_cluster_id=?", (cluster_id,))
     return {"id": cluster_id, "status": "DISMISSED"}
+
+
+@router.post("/items/check-similarity")
+def check_similarity(request: Request, body: SimilarityCheckRequest):
+    st = request.app.state.ctx
+    return find_similar_items(
+        st.conn,
+        st.embedder,
+        query_text=body.query_text,
+        item_group_erp=body.item_group_erp,
+        master_code=body.master_code,
+        exclude_id=body.exclude_id,
+        limit=body.limit,
+    )
+
+
+@router.post("/items/{item_id}/add-alias")
+def add_item_alias(request: Request, item_id: str, body: AddAliasRequest):
+    st = request.app.state.ctx
+    row = st.conn.execute("SELECT id, standardized_name FROM items WHERE id=? AND deleted_at IS NULL", (item_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Item not found.")
+    alias_clean = body.alias.strip().upper()
+    if not alias_clean:
+        raise HTTPException(status_code=400, detail="Alias cannot be empty.")
+    now = utc_now_iso()
+    exists = st.conn.execute(
+        "SELECT id FROM item_aliases WHERE item_id=? AND upper(alias)=? AND deleted_at IS NULL",
+        (item_id, alias_clean),
+    ).fetchone()
+    with write_tx(st.conn):
+        if not exists:
+            st.conn.execute(
+                "INSERT INTO item_aliases(id, item_id, alias, source, updated_at) VALUES (?, ?, ?, ?, ?)",
+                (new_uuid(), item_id, alias_clean, body.source[:24] or "LEARNED", now),
+            )
+            st.conn.execute(
+                "UPDATE items SET needs_erp_export=1, curated_by_user=1, updated_at=?, sync_version=sync_version+1 WHERE id=?",
+                (now, item_id),
+            )
+        upsert_item_fts(st.conn, item_id)
+    updated = st.conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+    return {"item": row_to_item_dict(st.conn, updated), "added_alias": alias_clean, "already_existed": bool(exists)}
+
+
+@router.post("/duplicates/scan-similar")
+def run_similarity_scan(request: Request):
+    st = request.app.state.ctx
+    res = scan_similar_clusters(st.conn, st.embedder)
+    return res
+
+
+@router.post("/duplicates/dismiss-pair")
+def dismiss_pair(request: Request, body: DismissPairRequest):
+    st = request.app.state.ctx
+    pk = dismiss_similarity_pair(
+        st.conn,
+        body.item_id_a,
+        body.item_id_b,
+        reason=body.reason,
+        operator_name=st.device_config["operator_name"],
+    )
+    return {"pair_key": pk, "status": "DISMISSED"}
 
 
 @router.post("/items/{item_id}/images")

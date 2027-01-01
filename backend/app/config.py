@@ -26,6 +26,7 @@ class Settings:
     images_thumbs_dir: Path = field(init=False)
     backups_dir: Path = field(init=False)
     logs_dir: Path = field(init=False)
+    updates_dir: Path = field(init=False)
     models_dir: Path = field(init=False)
     runtime_dir: Path = field(init=False)
     ui_dist_dir: Path = field(init=False)
@@ -51,6 +52,7 @@ class Settings:
         self.images_thumbs_dir = self.data_dir / "images" / "thumbs"
         self.backups_dir = self.data_dir / "backups"
         self.logs_dir = self.data_dir / "logs"
+        self.updates_dir = self.data_dir / "updates"
         self.device_config_path = self.data_dir / "device.json"
 
         env_models = os.getenv("JNP_MODELS_DIR", "").strip()
@@ -81,6 +83,7 @@ class Settings:
             self.images_thumbs_dir,
             self.backups_dir,
             self.logs_dir,
+            self.updates_dir,
         ):
             p.mkdir(parents=True, exist_ok=True)
 
@@ -90,6 +93,8 @@ DEFAULT_DEVICE_CONFIG: dict[str, Any] = {
     "operator_name": "Store Operator",
     "nas_sync_path": "",
     "theme": "system",
+    "auto_check_updates": True,
+    "skipped_update_version": "",
 }
 
 
@@ -124,6 +129,8 @@ def save_device_config(settings: Settings, cfg: dict[str, Any]) -> dict[str, Any
         "operator_name": str(cfg.get("operator_name") or "Store Operator").strip()[:64] or "Store Operator",
         "nas_sync_path": str(cfg.get("nas_sync_path") or "").strip(),
         "theme": cfg.get("theme") if cfg.get("theme") in ("system", "light", "dark") else "system",
+        "auto_check_updates": bool(cfg.get("auto_check_updates", True)),
+        "skipped_update_version": str(cfg.get("skipped_update_version") or "").strip()[:32],
     }
     tmp = settings.device_config_path.with_suffix(".tmp")
     tmp.write_text(json.dumps(clean, indent=2), encoding="utf-8")

@@ -12,9 +12,9 @@ on:
         type: boolean
         default: true
       release_tag:
-        description: "Release tag to publish (used when publish_release=true)"
+        description: "Release tag to publish (leave blank to use v<APP_VERSION> from version.py)"
         type: string
-        default: "v1.0.2"
+        default: ""
 
 permissions:
   contents: write
@@ -34,6 +34,20 @@ jobs:
         with:
           enable-cache: false
 
+      - name: Read APP_VERSION & MODELS_VERSION
+        id: ver
+        shell: pwsh
+        run: |
+          $Text = Get-Content "backend\app\version.py" -Raw
+          if ($Text -match 'APP_VERSION\s*=\s*"([^"]+)"') { $AppVer = $Matches[1] } else { throw "APP_VERSION not found" }
+          if ($Text -match 'MODELS_VERSION\s*=\s*(\d+)') { $ModVer = $Matches[1] } else { $ModVer = "1" }
+          $InputTag = "${{ inputs.release_tag }}".Trim()
+          $Tag = if ($InputTag) { $InputTag } else { "v$AppVer" }
+          "version=$AppVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$Tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "models_version=$ModVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Building full installer for $Tag (app=$AppVer, models_version=$ModVer)"
+
       - name: Install Inno Setup 6
         shell: pwsh
         run: choco install innosetup -y --no-progress
@@ -51,15 +65,57 @@ jobs:
         shell: pwsh
         run: .\packaging\windows\build-windows.ps1 -SkipDownload
 
-      - name: List installer files and sizes
+      - name: Pack Companion App-Only Patch Zip & Manifest
         shell: pwsh
-        run: Get-ChildItem dist-installer | Select-Object Name, @{N="SizeMB";E={[math]::Round($_.Length/1MB,1)}}
+        run: |
+          $Ver = "${{ steps.ver.outputs.version }}"
+          $Tag = "${{ steps.ver.outputs.tag }}"
+          $ModVer = [int]"${{ steps.ver.outputs.models_version }}"
+          $PatchDir = "build-patch\stage"
+          $OutDir = "dist-patch"
+          if (Test-Path "build-patch") { Remove-Item -Recurse -Force "build-patch" }
+          if (Test-Path $OutDir) { Remove-Item -Recurse -Force $OutDir }
+          New-Item -ItemType Directory -Force -Path $PatchDir, $OutDir | Out-Null
+
+          Copy-Item -Recurse -Force "backend\dist\JNP-ItemNumbering\*" $PatchDir
+          Copy-Item -Recurse -Force "frontend\dist" (Join-Path $PatchDir "ui")
+          @{ version = $Ver; models_version = $ModVer; built_at = (Get-Date).ToUniversalTime().ToString("o") } |
+            ConvertTo-Json | Set-Content -Path (Join-Path $PatchDir "version.json") -Encoding UTF8
+
+          $PatchName = "JNP-AppPatch-$Tag.zip"
+          $PatchPath = Join-Path $OutDir $PatchName
+          Compress-Archive -Path "$PatchDir\*" -DestinationPath $PatchPath -CompressionLevel Optimal
+          $Hash = (Get-FileHash -Path $PatchPath -Algorithm SHA256).Hash.ToLower()
+          $Size = (Get-Item $PatchPath).Length
+          $Notes = (git log -1 --pretty=%B).Trim()
+          if ($Notes.Length -gt 500) { $Notes = $Notes.Substring(0, 500) }
+
+          $Manifest = @{
+            version = $Ver
+            tag = $Tag
+            models_version = $ModVer
+            patch_asset = $PatchName
+            patch_url = "https://github.com/${{ github.repository }}/releases/download/$Tag/$PatchName"
+            patch_sha256 = $Hash
+            patch_size_bytes = $Size
+            full_release_url = "https://github.com/${{ github.repository }}/releases/tag/$Tag"
+            release_notes = $Notes
+          }
+          $Manifest | ConvertTo-Json | Set-Content -Path (Join-Path $OutDir "update-manifest.json") -Encoding UTF8
+          Write-Host "Created $PatchName ($([math]::Round($Size/1MB,1)) MB) sha256=$Hash"
+
+      - name: List installer and patch files
+        shell: pwsh
+        run: |
+          Get-ChildItem dist-installer, dist-patch | Select-Object DirectoryName, Name, @{N="SizeMB";E={[math]::Round($_.Length/1MB,1)}}
 
       - name: Upload Installer Artifact (Setup.exe + Setup-*.bin)
         uses: actions/upload-artifact@v7
         with:
           name: JNP-ItemNumbering-Windows-Installer
-          path: dist-installer/*
+          path: |
+            dist-installer/*
+            dist-patch/*
           retention-days: 14
 
       - name: Publish to GitHub Release
@@ -68,11 +124,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $Tag = "${{ inputs.release_tag }}"
-          $Files = Get-ChildItem "dist-installer\*" -File | ForEach-Object { $_.FullName }
+          $Tag = "${{ steps.ver.outputs.tag }}"
+          $Files = Get-ChildItem "dist-installer\*", "dist-patch\*" -File | ForEach-Object { $_.FullName }
           $Exists = gh release view $Tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $Tag $Files --clobber
           } else {
-            gh release create $Tag $Files --title "JNP AI Item Numbering $Tag" --notes "Download ALL files together into one folder, then double-click JNP-ItemNumbering-Setup.exe. See INSTALL.md for step-by-step instructions."
+            gh release create $Tag $Files --latest --title "JNP AI Item Numbering $Tag" --notes "Download ALL Setup files together into one folder, then double-click JNP-ItemNumbering-Setup.exe. Existing installs update automatically via the ~50 MB app-only patch (update-manifest.json + JNP-AppPatch-$Tag.zip). See INSTALL.md for step-by-step instructions."
           }

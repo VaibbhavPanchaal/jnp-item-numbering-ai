@@ -9,7 +9,8 @@
 ![React 18](https://img.shields.io/badge/React-18%20%2B%20TypeScript-61DAFB?logo=react&logoColor=0B192C)
 ![SQLite](https://img.shields.io/badge/SQLite-WAL%20%2B%20FTS5%20%2B%20vec-003B57?logo=sqlite&logoColor=white)
 ![Windows x64](https://img.shields.io/badge/Windows-CPU--Only%20x64-0078D6?logo=windows&logoColor=white)
-![Tests](https://img.shields.io/badge/pytest-29%20passed-1a9c46)
+![Tests](https://img.shields.io/badge/pytest-46%20passed-1a9c46)
+![Version](https://img.shields.io/badge/version-v1.0.3-0071e3)
 
 </div>
 
@@ -23,7 +24,8 @@ Normal office users do **not** need Python, coding tools, Ollama, an account, or
 
 ### Step 1: Download the Installer
 1. Open the **[Releases](https://github.com/VaibbhavPanchaal/jnp-item-numbering-ai/releases)** page on this repository.
-2. Download **every file** listed under **`v1.0.2`** (`JNP-ItemNumbering-Setup.exe`, all `Setup-*.bin` files, and `HOW_TO_INSTALL.txt`) into **one folder** (for example, `Downloads`).
+2. **Fresh PC:** Download **every file** listed under **`v1.0.2`** (`JNP-ItemNumbering-Setup.exe`, all `Setup-*.bin` files, and `HOW_TO_INSTALL.txt`) into **one folder** (for example, `Downloads`).
+3. **Already installed (`v1.0.2+`)?** Just click the **Gear icon** inside the app (**Settings & App Updates**) to install the ~50 MB **`v1.0.3`** app-only delta patch automatically — no 3.2 GB re-download needed!
 
 > **Important:** Keep `Setup.exe` and all `.bin` files together in the same folder. Do not move or rename only one file.
 
@@ -40,9 +42,22 @@ Normal office users do **not** need Python, coding tools, Ollama, an account, or
 2. The app opens right away — start searching immediately!
 3. Click the **Sync** tab once, enter **your name** under *Operator Name*, and click **Save Path & Operator**.
 4. First time only? Open **Import/Export**, select your ERP `.xls` / `.xlsx` / `.csv` file, and click **Commit Import**.
-5. Click the **Help** tab inside the app anytime for 9 step-by-step offline guides.
+5. Click the **Help** tab inside the app anytime for **12 searchable step-by-step offline guides** (plus the visual **7-Tab App Guide**).
 
-> **Updating later?** Just run the new `Setup.exe`. Your saved items, photos, settings, and backups inside `data\` are **never deleted or overwritten**.
+> **Updating later?** Installed `v1.0.2+` Windows apps update automatically via **~50 MB app-only delta patches** (Gear icon → **Settings & App Updates**), or by running a newer `Setup.exe`. Your saved items, photos, settings, backups (`data\`), and AI models (`models\`) are **never deleted or overwritten**.
+
+---
+
+## What's New in `v1.0.3`
+
+> **Full release history & technical breakdown:** Read **[CHANGELOG.md](./CHANGELOG.md)**.
+
+- **`+ Add New Item` Wizard** (Search hero + Catalog header) with live 11-char code preview, full Nway ERP metadata, up to 5 photos, and live duplicate / same-use warning guard (`Save Alias` or `Keep Both`).
+- **Nway ERP Reminder & 6-Step Interactive Checklist** (Schema v3 migration, persistent `ERP Pending: N` header badge, 24h overdue banner, `Snooze 1 Day`, and required Nway ERP ID on single new items).
+- **In-App Delta (~50 MB) Auto-Updater** (`Settings & App Updates` gear modal, silent background check/download, HTTPS allowlist + SHA-256 + zip-slip check, detached PowerShell swap with rollback, and automated `.github/workflows/build-app-patch.yml` CI).
+- **3-Layer Auto Functional Item Similarity Engine** matching same-use items across different names (`DUCT TAPE ↔ PLASTIC TAPE`, `TELTONIKA ↔ GPS DEVICE`, with safety-split tape groups and `Scan Similar Items` + alias learning).
+- **Search, Filter & AI Overhaul:** Fixed `short_name` hijack, decimal-safe tokenization (`1.5`), FTS5 v2 (`parent_group_erp`, `item_type_erp`, `brand`, `taxonomy_labels`), 2-row filter bar (`include_suggested` default + `Official Only` toggle, 148 ERP sub-categories), AI readiness strip + `Rebuild AI Index`, `<think>` tag stripping, and photo upload `422` fix.
+- **UI & Reliability Fixes:** Fixed concurrent SQLite `HTTP 500` race (`_LockedConnection` + `_BufferedCursor`), search dropdown stacking overlap, pinned `AddItemModal` footer, single-row `1280px` topbar, and **12-article Help Center** with visual 7-Tab Guide.
 
 ---
 
@@ -96,8 +111,11 @@ flowchart LR
 | **Backfill & Data Cleanup** | Dedicated queues for `Swapped`, `Sync Conflicts`, `Dup Clusters`, `Non-Manual 11`, `Legacy / OEM`, and `Unassigned` items — fast rule-based batch suggestions + optional `Ask AI VLM` (10–25 rows) + 1-click `Swap Fix`. |
 | **Smart Merge ERP Import/Export** | Parses HTML-table `.xls`, `.xlsx`, and `.csv` exports. Deterministic `uuid5(erp_id)` upserts preserve curated codes, names, photos, and aliases on future re-imports. Exports **14-column changed-rows `.xlsx`** + **full audit `.csv`** with explicit `Mark Uploaded`. |
 | **Multi-PC NAS Delta Sync** | Standalone SQLite DB per PC (zero SMB file locking). Manual **Sync with NAS** pushes/pulls immutable JSONL deltas, compressed WebP thumbnails, and float16 SigLIP vectors. Offline 11-char collisions land cleanly as `SYNC_CONFLICT` with 1-click re-numbering. Includes `.jnp-sync.zip` USB fallback. |
-| **Safety & Backups** | Online WAL-safe `sqlite3.backup()` snapshots (last 10 retained automatically before every sync & import) with 1-click integrity-checked Restore. |
-| **Built-In Microsoft-Style Help Center** | Offline, searchable **Help** tab inside the app with 9 step-by-step guides, callouts, troubleshooting matrix, and `Try it now` tab shortcuts. |
+| **Safety & Backups** | Online WAL-safe `sqlite3.backup()` snapshots (last 10 retained automatically before every sync, ERP import, & app update) with 1-click integrity-checked Restore. |
+| **`+ Add New Item` & Nway ERP Checklist** | Dedicated wizard with full Nway ERP fields, up to 5 photos, live duplicate/same-use guard, persistent `ERP Pending: N` pill, 24h overdue reminders, `Snooze 1 Day`, and 6-step copyable checklist requiring ERP ID on `PENDING_ADD`. |
+| **Auto Functional Similarity** | 3-layer engine (24 editable concepts, enriched `nomic` embeddings, VLM `functional_purpose`) flags same-use items (`DUCT TAPE ↔ PLASTIC TAPE`, `TELTONIKA ↔ GPS DEVICE`) with 1-click alias learning. |
+| **In-App Delta Auto-Updater** | Silent ~50 MB app-only patch check/download on installed Windows EXEs (Gear icon → Settings & App Updates) with SHA-256, zip-slip guard, and automatic rollback — never touches `data\` or `models\`. |
+| **Built-In Microsoft-Style Help Center** | Offline, searchable **Help** tab inside the app with the visual **7-Tab App Guide**, **12 step-by-step guides**, callouts, troubleshooting matrix, and `Try it now` tab shortcuts. |
 
 ---
 
@@ -212,23 +230,26 @@ jnp-item-numbering-ai/
 ├── backend/
 │   ├── app/
 │   │   ├── models/          # Taxonomy rules & deterministic 11-char code engine
-│   │   ├── routers/         # health, items, search, taxonomy, imports, sync, system
-│   │   ├── services/        # storage, onnx_embedder, llama_client, search, agent, erp_import, nas_sync
+│   │   ├── routers/         # health, items, search, taxonomy, imports, sync, system, updates
+│   │   ├── services/        # storage, onnx_embedder, llama_client, search, similarity, agent,
+│   │   │                    # erp_import, nas_sync, updater_service
 │   │   ├── config.py        # Portable frozen/dev path resolver
-│   │   ├── db.py            # SQLite WAL, targeted indexes, FTS5 prefix, sqlite-vec, backups
+│   │   ├── version.py       # Single source of truth (APP_VERSION, MODELS_VERSION, UPDATE_REPO)
+│   │   ├── db.py            # Thread-safe SQLite WAL, targeted indexes, FTS5 v2, sqlite-vec, backups
 │   │   └── main.py          # FastAPI app + SPA serving
 │   ├── launcher.py          # Single-instance lock, Windows Job Object, Edge app window, watchdog
 │   ├── seed_db.py           # CLI ERP importer
-│   └── tests/               # 10 pytest modules (29 tests)
+│   └── tests/               # 14 pytest modules (46 tests)
 ├── frontend/
 │   └── src/
 │       ├── api/client.ts    # Typed API + SSE client
 │       ├── data/helpArticles.ts
-│       └── components/      # SearchHero, DecisionView, CatalogGrid, ItemDetailDrawer,
-│                            # BackfillQueue, TaxonomyPanel, SyncPanel, ImportExportPanel, HelpPanel
+│       └── components/      # SearchHero, DecisionView, CatalogGrid, ItemDetailDrawer, AddItemModal,
+│                            # SettingsModal, BackfillQueue, TaxonomyPanel, SyncPanel, ImportExportPanel, HelpPanel
 ├── packaging/windows/       # BUILD-INSTALLER.bat, HOW_TO_INSTALL.txt, PyInstaller spec,
 │                            # download-assets.ps1, build-windows.ps1, installer.iss
-├── .github/workflows/       # windows-latest installer + Release publisher workflow
+├── .github/workflows/       # build-windows.yml (full installer + patch) & build-app-patch.yml (~50 MB patch)
+├── CHANGELOG.md             # Full release notes & change history
 └── docs/GITHUB_BIO.md       # GitHub description, topics, profile bio & release notes
 ```
 

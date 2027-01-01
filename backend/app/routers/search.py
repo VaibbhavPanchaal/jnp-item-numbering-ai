@@ -17,50 +17,100 @@ router = APIRouter(prefix="/api", tags=["search"])
 
 
 @router.get("/search/text")
-def search_text(request: Request, q: str = Query(..., min_length=1), limit: int = Query(12, ge=1, le=50)):
+def search_text(
+    request: Request,
+    q: str = Query(..., min_length=1),
+    limit: int = Query(12, ge=1, le=50),
+    master_code: str | None = None,
+    group_code: str | None = None,
+    parent_group_erp: str | None = None,
+    item_group_erp: str | None = None,
+    include_archived: bool = False,
+):
     st = request.app.state.ctx
-    results = hybrid_search(st.conn, st.embedder, query_text=q, limit=limit)
+    results = hybrid_search(
+        st.conn,
+        st.embedder,
+        query_text=q,
+        master_code=master_code,
+        group_code=group_code,
+        parent_group_erp=parent_group_erp,
+        item_group_erp=item_group_erp,
+        include_archived=include_archived,
+        limit=limit,
+    )
     return {"query": q, "count": len(results), "results": results}
 
 
 @router.post("/search/image")
 async def search_image(
     request: Request,
-    files: list[UploadFile] = File(...),
-    q: str = Form(""),
-    limit: int = Form(12),
 ):
     st = request.app.state.ctx
+    form = await request.form()
+    q = str(form.get("q") or "")
+    try:
+        limit = max(1, min(50, int(form.get("limit") or 12)))
+    except ValueError:
+        limit = 12
+    master_code = str(form.get("master_code") or "").strip() or None
+    group_code = str(form.get("group_code") or "").strip() or None
+    parent_group_erp = str(form.get("parent_group_erp") or "").strip() or None
+    item_group_erp = str(form.get("item_group_erp") or "").strip() or None
     cleaned_imgs: list[bytes] = []
-    for f in files[:5]:
-        raw = await f.read()
+    for f in form.getlist("files")[:5]:
+        if isinstance(f, (bytes, bytearray)):
+            raw = bytes(f)
+        elif hasattr(f, "read"):
+            raw = await f.read()
+        else:
+            continue
+        if not raw:
+            continue
         try:
             orig_bytes, _, _, _, _ = make_clean_jpeg_and_thumb(raw, max_bytes=st.settings.max_upload_bytes)
             cleaned_imgs.append(orig_bytes)
         except InvalidUploadError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-    results = hybrid_search(st.conn, st.embedder, query_text=q, image_bytes_list=cleaned_imgs, limit=limit)
+    results = hybrid_search(
+        st.conn,
+        st.embedder,
+        query_text=q,
+        image_bytes_list=cleaned_imgs,
+        master_code=master_code,
+        group_code=group_code,
+        parent_group_erp=parent_group_erp,
+        item_group_erp=item_group_erp,
+        limit=limit,
+    )
     return {"query": q, "count": len(results), "results": results}
 
 
 @router.post("/agent/analyze")
 async def agent_analyze(
     request: Request,
-    q: str = Form(""),
-    use_ai: bool = Form(True),
-    files: list[UploadFile] = File(default=[]),
 ):
     """Two-stage SSE stream:
-      event: stage1  -> instant deterministic/vector/FTS5 results (<1 s)
-      event: stage2  -> async Qwen3-VL-4B OCR/JSON enrichment (or skipped if warming/offline)
+      event: stage1  -> instant deterministic/vector/FTS5/functional results (<1 s)
+      event: stage2  -> async Qwen3-VL-4B OCR/JSON enrichment (or skipped with real detail)
     """
     st = request.app.state.ctx
+    form = await request.form()
+    q = str(form.get("q") or "")
+    use_ai = str(form.get("use_ai") or "true").strip().lower() not in ("false", "0", "no")
+    mt_f = str(form.get("master_code") or "").strip() or None
+    gr_f = str(form.get("group_code") or "").strip() or None
+    pg_f = str(form.get("parent_group_erp") or "").strip() or None
+    ig_f = str(form.get("item_group_erp") or "").strip() or None
     cleaned_imgs: list[bytes] = []
     first_sha: str | None = None
-    for f in files[:5]:
-        if not f.filename:
+    for f in form.getlist("files")[:5]:
+        if isinstance(f, (bytes, bytearray)):
+            raw = bytes(f)
+        elif hasattr(f, "read"):
+            raw = await f.read()
+        else:
             continue
-        raw = await f.read()
         if not raw:
             continue
         try:
@@ -75,20 +125,33 @@ async def agent_analyze(
         raise HTTPException(status_code=400, detail="Enter an item name/code or attach at least one photo.")
 
     async def event_stream() -> AsyncIterator[str]:
-        s1 = run_stage1(st.conn, st.embedder, st.settings, query_text=q, images_bytes=cleaned_imgs)
+        s1 = run_stage1(
+            st.conn,
+            st.embedder,
+            st.settings,
+            query_text=q,
+            images_bytes=cleaned_imgs,
+            master_code=mt_f,
+            group_code=gr_f,
+            parent_group_erp=pg_f,
+            item_group_erp=ig_f,
+        )
         yield f"event: stage1\ndata: {json.dumps(s1, ensure_ascii=False)}\n\n"
 
         if not use_ai:
-            yield f"event: stage2\ndata: {json.dumps({'skipped': True, 'reason': 'FAST_ONLY'})}\n\n"
+            yield f"event: stage2\ndata: {json.dumps({'skipped': True, 'reason': 'FAST_ONLY', 'detail': 'Fast Only mode selected — skipped Qwen3-VL-4B OCR.'})}\n\n"
             return
-        if s1["outcome"] == "FOUND" and s1["candidates"] and s1["candidates"][0]["score"] >= 0.99:
-            yield f"event: stage2\ndata: {json.dumps({'skipped': True, 'reason': 'EXACT_MATCH'})}\n\n"
+        if not cleaned_imgs and s1["outcome"] == "FOUND" and s1["candidates"] and s1["candidates"][0]["score"] >= 0.99:
+            yield f"event: stage2\ndata: {json.dumps({'skipped': True, 'reason': 'EXACT_MATCH', 'detail': 'Exact ID/code match found — skipped VLM.'})}\n\n"
             return
 
         vlm_status = await st.llama.get_status()
         if vlm_status["state"] != "READY":
             reason_code = f"VLM_{vlm_status['state']}"
-            yield f"event: stage2\ndata: {json.dumps({'skipped': True, 'reason': reason_code, 'detail': vlm_status.get('detail')})}\n\n"
+            detail_msg = vlm_status.get("detail") or "Local Qwen3-VL-4B model is not running."
+            if cleaned_imgs and s1.get("image_index_count", 0) == 0:
+                detail_msg += " Note: 0 catalog photos indexed yet — attach photos to catalog items to enable visual matching without VLM."
+            yield f"event: stage2\ndata: {json.dumps({'skipped': True, 'reason': reason_code, 'detail': detail_msg})}\n\n"
             return
 
         try:
@@ -102,10 +165,14 @@ async def agent_analyze(
                 operator_name=st.device_config["operator_name"],
                 origin_pc_id=st.device_config["origin_pc_id"],
                 image_sha256=first_sha,
+                master_code=mt_f,
+                group_code=gr_f,
+                parent_group_erp=pg_f,
+                item_group_erp=ig_f,
             )
             yield f"event: stage2\ndata: {json.dumps(s2, ensure_ascii=False)}\n\n"
         except Exception as exc:
-            yield f"event: stage2\ndata: {json.dumps({'skipped': True, 'reason': 'VLM_ERROR', 'detail': str(exc)[:200]})}\n\n"
+            yield f"event: stage2\ndata: {json.dumps({'skipped': True, 'reason': 'VLM_ERROR', 'detail': str(exc)[:240]})}\n\n"
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 

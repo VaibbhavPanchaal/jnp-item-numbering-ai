@@ -10,6 +10,7 @@ from app.config import Settings, load_device_config
 from app.db import connect_db, init_db
 from app.services.llama_client import LlamaServerClient
 from app.services.onnx_embedder import OnnxEmbedder
+from app.services.updater_service import UpdateManager
 
 
 @dataclass
@@ -21,6 +22,8 @@ class AppState:
     device_config: dict = field(default_factory=dict)
     last_heartbeat: float = field(default_factory=time.monotonic)
     shutdown_hook: Callable[[], None] | None = None
+    index_job: dict = field(default_factory=lambda: {"running": False, "last_result": None})
+    updater: UpdateManager = field(default_factory=lambda: UpdateManager(Settings()))
 
     @classmethod
     def create(
@@ -48,4 +51,5 @@ class AppState:
             llama=llama,
             device_config=cfg,
             shutdown_hook=shutdown_hook,
+            updater=UpdateManager(s),
         )

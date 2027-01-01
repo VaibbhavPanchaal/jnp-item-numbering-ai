@@ -209,7 +209,7 @@ class LlamaProcessManager:
             "-m", str(model),
             "--host", "127.0.0.1",
             "--port", str(self.port),
-            "-c", "4096",
+            "-c", "8192",
             "-t", str(max(2, (os.cpu_count() or 4) - 1)),
             "--no-webui",
         ]
@@ -218,6 +218,7 @@ class LlamaProcessManager:
         log_path = self.settings.logs_dir / "llama-server.log"
         log_file = log_path.open("a", encoding="utf-8")
         creationflags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
+        logging.info("Starting llama-server: %s", " ".join(cmd))
         with self._lock:
             self.proc = subprocess.Popen(
                 cmd,
@@ -226,6 +227,10 @@ class LlamaProcessManager:
                 creationflags=creationflags,
             )
             self._job_handle = _attach_windows_job_object(self.proc.pid)
+        time.sleep(0.4)
+        if self.proc.poll() is not None:
+            logging.error("llama-server exited immediately with code %s (see llama-server.log)", self.proc.returncode)
+            return False
         return True
 
     def stop(self) -> None:

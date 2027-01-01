@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, Request
 
 from app.db import get_meta, is_sqlite_vec_available
+from app.version import APP_VERSION, MODELS_VERSION
 
 router = APIRouter(prefix="/api/health", tags=["health"])
 
@@ -27,17 +30,34 @@ async def get_health(request: Request):
             SUM(CASE WHEN is_placeholder = 1 THEN 1 ELSE 0 END) AS placeholders
            FROM items WHERE deleted_at IS NULL"""
     ).fetchone()
+    now_dt = datetime.now(timezone.utc)
+    cutoff_iso = (now_dt - timedelta(hours=24)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    now_iso = now_dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    erp_stats = conn.execute(
+        """SELECT
+            SUM(CASE WHEN needs_erp_export = 1 AND (erp_sync_status = 'PENDING_ADD' OR erp_id IS NULL OR trim(erp_id) = '') THEN 1 ELSE 0 END) AS pending_new,
+            SUM(CASE WHEN needs_erp_export = 1 AND erp_sync_status != 'PENDING_ADD' AND erp_id IS NOT NULL AND trim(erp_id) != '' THEN 1 ELSE 0 END) AS pending_update,
+            SUM(CASE WHEN needs_erp_export = 1 AND updated_at < ? AND (erp_remind_after IS NULL OR erp_remind_after <= ?) THEN 1 ELSE 0 END) AS pending_overdue
+           FROM items WHERE deleted_at IS NULL""",
+        (cutoff_iso, now_iso),
+    ).fetchone()
     open_esc = conn.execute("SELECT COUNT(*) FROM escalation_queue WHERE status='OPEN' AND deleted_at IS NULL").fetchone()[0]
     open_dups = conn.execute("SELECT COUNT(*) FROM duplicate_clusters WHERE status='OPEN'").fetchone()[0]
     vlm = await st.llama.get_status()
+    has_llama_bin = (st.settings.runtime_dir / "llama-server.exe").exists() or (st.settings.runtime_dir / "llama-server").exists()
+    has_gguf = st.settings.models_dir.exists() and any("mmproj" not in p.name.lower() for p in st.settings.models_dir.glob("*.gguf"))
     return {
         "status": "ok",
+        "app_version": APP_VERSION,
+        "models_version": MODELS_VERSION,
         "device": st.device_config,
         "data_dir": str(st.settings.data_dir),
         "db_path": str(st.settings.db_path),
         "sqlite_vec": is_sqlite_vec_available(),
         "vlm": vlm,
-        "onnx": st.embedder.status(),
+        "llama_assets_present": has_llama_bin and has_gguf,
+        "onnx": st.embedder.status(conn),
+        "index_job": st.index_job,
         "stats": {
             "total": int(stats["total"] or 0),
             "active": int(stats["active"] or 0),
@@ -51,6 +71,9 @@ async def get_health(request: Request):
             "dup_items": int(stats["dup_items"] or 0),
             "dup_clusters": int(open_dups or 0),
             "needs_erp_export": int(stats["needs_erp_export"] or 0),
+            "erp_pending_new": int(erp_stats["pending_new"] or 0),
+            "erp_pending_update": int(erp_stats["pending_update"] or 0),
+            "erp_pending_overdue": int(erp_stats["pending_overdue"] or 0),
             "placeholders": int(stats["placeholders"] or 0),
             "open_escalations": int(open_esc or 0),
             "backfill_total": int(

@@ -84,6 +84,13 @@ Get-FileHash .\JNP-ItemNumbering-Setup.exe, .\JNP-ItemNumbering-Setup-1.bin, .\J
 
 ## 5. How to Update to a Newer Version Safely
 
+### Option A — Automatic In-App Delta Update (`v1.0.3+`, ~50 MB)
+1. Existing Windows installs automatically check GitHub Releases in the background and download the small **~50 MB app-only patch** (`JNP-AppPatch-vX.Y.Z.zip`).
+2. When ready, click the **`Restart to Update`** pill in the top bar (or open the **Gear icon → Settings & App Updates**).
+3. Click **Restart & Apply** — the app backs up `data\items.db`, restarts in ~5 seconds, and keeps all items, photos, settings, backups (`data\`), and AI models (`models\`) **100% untouched** (with automatic rollback if anything fails).
+4. **Air-gapped PC?** Toggle off *"Automatically check & download app patches"* in **Settings & App Updates**.
+
+### Option B — Full Installer Upgrade (fresh PCs or major AI model updates)
 1. Download the new release files into one folder.
 2. Double-click the new **`JNP-ItemNumbering-Setup.exe`** and complete the wizard.
 3. **No backup panic needed:** The installer marks `data\` as **`onlyifdoesntexist` + `uninsneveruninstall`**, so your registered items (`data\items.db`), photos, settings, and snapshots inside `data\backups\` are **never overwritten or deleted**.
@@ -125,5 +132,6 @@ Want to compile a fresh `.exe` from source?
 ## Related Links
 
 - **[README.md](./README.md)** — Full overview, architecture diagram, benchmarks, part-number rules & developer quick start
-- **Releases (`v1.0.2`):** https://github.com/VaibbhavPanchaal/jnp-item-numbering-ai/releases/tag/v1.0.2
-- **In-App Help Center:** Open the **Help** tab after installing
+- **[CHANGELOG.md](./CHANGELOG.md)** — Full list of updates, new features, additions & fixes per release
+- **Full Offline Installer (`v1.0.2`):** https://github.com/VaibbhavPanchaal/jnp-item-numbering-ai/releases/tag/v1.0.2
+- **In-App Help Center:** Open the **Help** tab after installing (12 guides + 7-Tab App Guide)

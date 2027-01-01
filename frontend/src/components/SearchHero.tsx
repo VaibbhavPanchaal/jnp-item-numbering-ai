@@ -1,20 +1,46 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, ImagePlus, Search, Sparkles, X, Zap } from 'lucide-react';
+import { Camera, Filter, ImagePlus, Plus, RefreshCw, RotateCw, Search, Sparkles, X, Zap } from 'lucide-react';
 import { api } from '../api/client';
-import type { SearchResult } from '../types';
+import type { HealthData, MasterCategory, SearchResult, TaxonomyFacets } from '../types';
 import { CodeAnatomyBadge } from './CodeAnatomyBadge';
 
+interface ScopeFilter {
+  master_code?: string;
+  group_code?: string;
+  parent_group_erp?: string;
+  item_group_erp?: string;
+}
+
 interface Props {
-  onAnalyze: (query: string, files: File[], useAi: boolean) => void;
+  health: HealthData | null;
+  masters: MasterCategory[];
+  onRefreshHealth: () => void;
+  onGoImport: () => void;
+  onAddNewItem: () => void;
+  onAnalyze: (query: string, files: File[], useAi: boolean, scope?: ScopeFilter) => void;
   analyzing: boolean;
   stage1Done: boolean;
   onCancel: () => void;
   onClear: () => void;
   onSelectItem: (id: string) => void;
   onCopy: (code: string) => void;
+  onToast: (msg: string) => void;
+}
+
+function isSupportedImageFile(f: File): boolean {
+  if (['image/jpeg', 'image/png', 'image/webp'].includes(f.type)) return true;
+  if (!f.type || f.type === 'application/octet-stream') {
+    return /\.(jpe?g|png|webp|jfif)$/i.test(f.name || '');
+  }
+  return false;
 }
 
 export function SearchHero({
+  health,
+  masters,
+  onRefreshHealth,
+  onGoImport,
+  onAddNewItem,
   onAnalyze,
   analyzing,
   stage1Done,
@@ -22,15 +48,27 @@ export function SearchHero({
   onClear,
   onSelectItem,
   onCopy,
+  onToast,
 }: Props) {
   const [query, setQuery] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);
   const [useAi, setUseAi] = useState(true);
   const [quickHits, setQuickHits] = useState<SearchResult[]>([]);
+  const [activeHitIdx, setActiveHitIdx] = useState(-1);
+  const [quickErr, setQuickErr] = useState('');
   const [showQuick, setShowQuick] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState('');
+  const [showScope, setShowScope] = useState(false);
+  const [facets, setFacets] = useState<TaxonomyFacets | null>(null);
+  const [scopePg, setScopePg] = useState('');
+  const [scopeIg, setScopeIg] = useState('');
+  const [scopeMt, setScopeMt] = useState('');
+  const [scopeGr, setScopeGr] = useState('');
+  const [rebuilding, setRebuilding] = useState(false);
+  const [restartingVlm, setRestartingVlm] = useState(false);
+
   const fileRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -43,36 +81,60 @@ export function SearchHero({
     return () => urls.forEach((u) => URL.revokeObjectURL(u));
   }, [files]);
 
-  // Debounced live search preview (never re-opens after Analyze is clicked)
+  useEffect(() => {
+    if (!showScope) return;
+    api
+      .taxonomyFacets({ record_status: 'ACTIVE', parent_group_erp: scopePg || undefined })
+      .then((f) => setFacets(f))
+      .catch(() => undefined);
+  }, [showScope, scopePg]);
+
+  function currentScope(): ScopeFilter | undefined {
+    const s: ScopeFilter = {};
+    if (scopePg) s.parent_group_erp = scopePg;
+    if (scopeIg) s.item_group_erp = scopeIg;
+    if (scopeMt) s.master_code = scopeMt;
+    if (scopeGr) s.group_code = scopeGr;
+    return Object.keys(s).length > 0 ? s : undefined;
+  }
+
+  // Debounced live search preview
   useEffect(() => {
     if (quickTimerRef.current) window.clearTimeout(quickTimerRef.current);
     if (query.trim().length < 2 || analyzing) {
       setQuickHits([]);
+      setQuickErr('');
       if (analyzing) setShowQuick(false);
       return;
     }
     quickTimerRef.current = window.setTimeout(async () => {
       if (!inputFocusedRef.current) return;
       try {
-        const res = await api.searchText(query.trim(), 6);
+        const res = await api.searchText(query.trim(), 7, currentScope());
         setQuickHits(res.results);
+        setActiveHitIdx(-1);
+        setQuickErr('');
         if (inputFocusedRef.current) setShowQuick(true);
-      } catch {
+      } catch (e) {
         setQuickHits([]);
+        setActiveHitIdx(-1);
+        setQuickErr(e instanceof Error ? e.message : 'Search failed');
       }
-    }, 220);
+    }, 200);
     return () => {
       if (quickTimerRef.current) window.clearTimeout(quickTimerRef.current);
     };
-  }, [query, analyzing]);
+  }, [query, analyzing, scopePg, scopeIg, scopeMt, scopeGr]);
 
-  // Cleanup webcam on unmount
   useEffect(() => () => stopCamera(), []);
 
   function addFiles(list: FileList | File[]) {
-    const valid = Array.from(list).filter((f) =>
-      ['image/jpeg', 'image/png', 'image/webp'].includes(f.type)
-    );
+    const all = Array.from(list);
+    const valid = all.filter(isSupportedImageFile);
+    if (valid.length === 0 && all.length > 0) {
+      onToast('Unsupported file type. Attach JPG, PNG, or WebP images.');
+      return;
+    }
     setFiles((prev) => [...prev, ...valid].slice(0, 5));
   }
 
@@ -83,10 +145,17 @@ export function SearchHero({
     for (const it of Array.from(items)) {
       if (it.type.startsWith('image/')) {
         const f = it.getAsFile();
-        if (f) pasted.push(f);
+        if (f) {
+          // Ensure clipboard blobs always have a clean filename
+          const named = f.name ? f : new File([f], `paste-${Date.now()}.png`, { type: f.type || 'image/png' });
+          pasted.push(named);
+        }
       }
     }
-    if (pasted.length > 0) addFiles(pasted);
+    if (pasted.length > 0) {
+      addFiles(pasted);
+      onToast(`Attached ${pasted.length} pasted photo(s)`);
+    }
   }
 
   async function openCamera() {
@@ -136,12 +205,44 @@ export function SearchHero({
     inputFocusedRef.current = false;
     setShowQuick(false);
     setQuickHits([]);
-    onAnalyze(query.trim(), files, useAi);
+    onAnalyze(query.trim(), files, useAi, currentScope());
   }
+
+  async function handleRebuildIndex() {
+    setRebuilding(true);
+    try {
+      const res = await api.rebuildIndex();
+      onToast(`Index rebuilt: ${res.fts_indexed} text rows, ${res.text_indexed} AI text vecs, ${res.image_indexed} image vecs`);
+      onRefreshHealth();
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : 'Rebuild failed');
+    } finally {
+      setRebuilding(false);
+    }
+  }
+
+  async function handleRestartVlm() {
+    setRestartingVlm(true);
+    try {
+      const res = await api.restartVlm();
+      onToast(res.restarted ? 'Restarting VLM… wait 15–30s' : 'VLM assets not found or disabled');
+      onRefreshHealth();
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : 'Restart failed');
+    } finally {
+      setRestartingVlm(false);
+    }
+  }
+
+  const activeScopeCount = [scopePg, scopeIg, scopeMt, scopeGr].filter(Boolean).length;
+  const scopeGroups = masters.find((m) => m.code === scopeMt)?.groups || [];
+  const activeItemsCount = health?.stats?.active ?? 0;
+  const onnx = health?.onnx;
+  const vlmState = health?.vlm?.state || 'OFFLINE';
 
   return (
     <section
-      className="glass-card stack"
+      className="glass-card stack search-hero-card"
       onPaste={handlePaste}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
@@ -155,14 +256,24 @@ export function SearchHero({
             Find or Number an Item
           </h1>
           <div className="text-sm muted" style={{ marginTop: 4 }}>
-            Search by name, 11-char code, ERP ID, OEM no., HSN, or site alias (e.g. <b>SILING</b>, <b>GHAMELA</b>, <b>OPC 53</b>) — or drop/paste/snap up to 5 photos.
+            Search by name, code, ERP/OEM ID, HSN, category, site alias (<b>SILING</b>, <b>GHAMELA</b>), or same-use items (<b>DUCT TAPE ↔ PLASTIC TAPE</b>, <b>TELTONIKA ↔ GPS DEVICE</b>) — or drop/paste/snap up to 5 photos.
           </div>
         </div>
         <div className="row">
+          <button className="btn btn-primary btn-sm" onClick={onAddNewItem} title="Add a new item with full Nway ERP fields">
+            <Plus size={13} /> Add New Item
+          </button>
+          <button
+            className={`btn btn-sm ${showScope || activeScopeCount > 0 ? 'btn-primary' : ''}`}
+            onClick={() => setShowScope((v) => !v)}
+            title="Filter search by Category / Sub-Category"
+          >
+            <Filter size={13} /> Scope{activeScopeCount > 0 ? ` (${activeScopeCount})` : ''}
+          </button>
           <button
             className={`btn btn-sm ${useAi ? 'btn-primary' : ''}`}
             onClick={() => setUseAi(true)}
-            title="Instant search + Qwen3-VL-4B OCR/JSON enrichment"
+            title="Instant search + Qwen3-VL-4B OCR/functional enrichment"
           >
             <Sparkles size={13} /> AI + Search
           </button>
@@ -176,6 +287,71 @@ export function SearchHero({
         </div>
       </div>
 
+      {/* Live AI & Catalog Readiness Strip */}
+      <div className="row text-xs" style={{ gap: 6, flexWrap: 'wrap' }}>
+        {activeItemsCount > 0 ? (
+          <span className="chip ok">Catalog: {activeItemsCount.toLocaleString()} items</span>
+        ) : (
+          <button className="chip err" style={{ cursor: 'pointer', border: 'none' }} onClick={onGoImport}>
+            Catalog: 0 items — Click to Import ERP
+          </button>
+        )}
+        <span
+          className={`chip ${onnx?.text_ready ? 'ok' : ''}`}
+          title={onnx?.text_error || `${onnx?.text_vec_count ?? 0} semantic text vectors indexed`}
+        >
+          Text AI: {onnx?.text_ready ? `ON (${onnx?.text_vec_count ?? 0})` : 'OFF'}
+        </span>
+        <span
+          className={`chip ${onnx?.vision_ready && (onnx?.image_vec_count ?? 0) > 0 ? 'ok' : onnx?.vision_ready ? 'warn' : ''}`}
+          title={onnx?.vision_error || `${onnx?.image_vec_count ?? 0} of ${onnx?.images_count ?? 0} photos indexed`}
+        >
+          Photo AI: {onnx?.vision_ready ? `${onnx?.image_vec_count ?? 0} photos` : 'OFF'}
+        </span>
+        <span className={`chip ${vlmState === 'READY' ? 'ok' : vlmState === 'WARMING' ? 'warn' : ''}`} title={health?.vlm?.detail || ''}>
+          VLM: {vlmState}
+        </span>
+        {vlmState === 'OFFLINE' && health?.llama_assets_present && (
+          <button className="btn btn-sm" style={{ padding: '2px 8px', fontSize: 11 }} disabled={restartingVlm} onClick={handleRestartVlm}>
+            <RotateCw size={11} /> Retry VLM
+          </button>
+        )}
+        <button className="btn btn-sm" style={{ padding: '2px 8px', fontSize: 11 }} disabled={rebuilding} onClick={handleRebuildIndex}>
+          <RefreshCw size={11} /> {rebuilding ? 'Indexing…' : 'Rebuild AI Index'}
+        </button>
+      </div>
+
+      {/* Optional Sub-Category Scope Row */}
+      {showScope && (
+        <div className="search-scope-panel">
+          <select className="select" style={{ flex: '1 1 160px' }} value={scopePg} onChange={(e) => { setScopePg(e.target.value); setScopeIg(''); }}>
+            <option value="">All ERP Parent Categories</option>
+            {(facets?.parent_groups || []).map((p) => (
+              <option key={p.value} value={p.value}>{p.label} ({p.item_count})</option>
+            ))}
+          </select>
+          <select className="select" style={{ flex: '1 1 180px' }} value={scopeIg} onChange={(e) => setScopeIg(e.target.value)}>
+            <option value="">All ERP Sub-Categories</option>
+            {(facets?.item_groups || []).map((g) => (
+              <option key={g.name} value={g.name}>{g.name} ({g.item_count})</option>
+            ))}
+          </select>
+          <select className="select" style={{ flex: '1 1 140px' }} value={scopeMt} onChange={(e) => { setScopeMt(e.target.value); setScopeGr(''); }}>
+            <option value="">All Official Masters</option>
+            {masters.map((m) => <option key={m.code} value={m.code}>{m.code} — {m.name}</option>)}
+          </select>
+          <select className="select" style={{ flex: '1 1 140px' }} value={scopeGr} onChange={(e) => setScopeGr(e.target.value)} disabled={!scopeMt}>
+            <option value="">All Official Groups</option>
+            {scopeGroups.map((g) => <option key={g.group_code} value={g.group_code}>{g.group_code} — {g.name}</option>)}
+          </select>
+          {activeScopeCount > 0 && (
+            <button className="btn btn-sm" onClick={() => { setScopePg(''); setScopeIg(''); setScopeMt(''); setScopeGr(''); }}>
+              Clear Scope
+            </button>
+          )}
+        </div>
+      )}
+
       <div style={{ position: 'relative' }}>
         <div className="row" style={{ flexWrap: 'nowrap' }}>
           <div style={{ position: 'relative', flex: 1 }}>
@@ -186,12 +362,28 @@ export function SearchHero({
             <input
               className="input"
               style={{ paddingLeft: 38, fontSize: 15, height: 46 }}
-              placeholder="Item name, part no., ERP ID, OEM no., HSN… (or Ctrl+V paste photo)"
+              placeholder="Item name, part no., ERP ID, OEM, category… (or Ctrl+V paste photo)"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') submit();
-                if (e.key === 'Escape') setShowQuick(false);
+                if (e.key === 'ArrowDown' && showQuick && quickHits.length > 0) {
+                  e.preventDefault();
+                  setActiveHitIdx((i) => (i + 1) % quickHits.length);
+                } else if (e.key === 'ArrowUp' && showQuick && quickHits.length > 0) {
+                  e.preventDefault();
+                  setActiveHitIdx((i) => (i <= 0 ? quickHits.length - 1 : i - 1));
+                } else if (e.key === 'Enter') {
+                  if (showQuick && activeHitIdx >= 0 && quickHits[activeHitIdx]) {
+                    e.preventDefault();
+                    setShowQuick(false);
+                    onSelectItem(quickHits[activeHitIdx].item.id);
+                  } else {
+                    submit();
+                  }
+                } else if (e.key === 'Escape') {
+                  setShowQuick(false);
+                  setActiveHitIdx(-1);
+                }
               }}
               onFocus={() => {
                 inputFocusedRef.current = true;
@@ -242,6 +434,7 @@ export function SearchHero({
                 setQuery('');
                 setFiles([]);
                 setQuickHits([]);
+                setQuickErr('');
                 setShowQuick(false);
                 onClear();
               }}
@@ -251,53 +444,74 @@ export function SearchHero({
           )}
         </div>
 
+        {quickErr && <div className="chip err" style={{ marginTop: 6 }}>Search error: {quickErr}</div>}
+
         {showQuick && quickHits.length > 0 && (
-          <div
-            className="glass-card"
-            style={{
-              position: 'absolute',
-              top: 52,
-              left: 0,
-              right: 0,
-              zIndex: 30,
-              padding: 8,
-              background: 'var(--bg-solid)',
-            }}
-          >
-            <div className="between" style={{ padding: '4px 8px 6px' }}>
-              <span className="text-xs muted">Instant matches ({quickHits.length})</span>
-              <button className="btn btn-sm" onClick={() => setShowQuick(false)}>
+          <div className="search-dropdown" role="listbox" aria-label="Instant search matches">
+            <div className="search-dropdown-header">
+              <span className="text-xs muted" style={{ fontWeight: 600 }}>
+                Instant matches ({quickHits.length})
+              </span>
+              <button
+                className="btn btn-sm"
+                style={{ padding: '2px 7px' }}
+                aria-label="Close suggestions"
+                onMouseDown={(e) => { e.preventDefault(); setShowQuick(false); }}
+              >
                 <X size={12} />
               </button>
             </div>
-            {quickHits.map((h) => (
-              <div
-                key={h.item.id}
-                onClick={() => {
-                  setShowQuick(false);
-                  onSelectItem(h.item.id);
-                }}
-                className="between"
-                style={{ padding: '8px 10px', borderRadius: 8, cursor: 'pointer' }}
-              >
-                <div className="row" style={{ gap: 10 }}>
-                  {h.item.primary_thumb_url && (
-                    <img src={h.item.primary_thumb_url} alt="" width={32} height={32} loading="lazy" decoding="async" style={{ width: 32, height: 32, objectFit: 'cover', borderRadius: 6 }} />
-                  )}
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>{h.item.standardized_name}</div>
-                    <div className="text-xs muted">
-                      ERP #{h.item.erp_id || '—'} · {h.item.item_group_erp || '—'} · {Math.round(h.score * 100)}%
+            <div className="search-dropdown-list">
+              {quickHits.map((h, idx) => (
+                <div
+                  key={h.item.id}
+                  role="option"
+                  aria-selected={idx === activeHitIdx}
+                  onMouseEnter={() => setActiveHitIdx(idx)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setShowQuick(false);
+                    setActiveHitIdx(-1);
+                    onSelectItem(h.item.id);
+                  }}
+                  className={`search-result-row ${idx === activeHitIdx ? 'active' : ''}`}
+                >
+                  <div className="row" style={{ gap: 10, minWidth: 0, flex: 1, flexWrap: 'nowrap' }}>
+                    {h.item.primary_thumb_url && (
+                      <img
+                        src={h.item.primary_thumb_url}
+                        alt=""
+                        width={34}
+                        height={34}
+                        loading="lazy"
+                        decoding="async"
+                        style={{ width: 34, height: 34, objectFit: 'cover', borderRadius: 8, flexShrink: 0, border: '1px solid var(--border)' }}
+                      />
+                    )}
+                    <div className="search-result-meta">
+                      <div className="search-result-title">{h.item.standardized_name}</div>
+                      <div className="search-result-sub">
+                        ERP #{h.item.erp_id || '—'} · {h.item.parent_group_erp ? `${h.item.parent_group_erp} › ` : ''}{h.item.item_group_erp || '—'}
+                      </div>
                     </div>
                   </div>
+                  <div className="search-result-right">
+                    <span className={`chip ${h.match_reason === 'FUNCTIONAL' ? 'warn' : h.score >= 0.85 ? 'ok' : ''}`} style={{ fontVariantNumeric: 'tabular-nums' }}>
+                      {h.match_reason === 'FUNCTIONAL' ? `SAME USE ${Math.round(h.score * 100)}%` : `${Math.round(h.score * 100)}%`}
+                    </span>
+                    {h.item.part_no ? (
+                      <CodeAnatomyBadge code={h.item.part_no} compact onCopy={onCopy} />
+                    ) : (
+                      <span className="chip warn">{h.item.part_no_status}</span>
+                    )}
+                  </div>
                 </div>
-                {h.item.part_no ? (
-                  <CodeAnatomyBadge code={h.item.part_no} compact onCopy={onCopy} />
-                ) : (
-                  <span className="chip warn">{h.item.part_no_status}</span>
-                )}
-              </div>
-            ))}
+              ))}
+            </div>
+            <div className="search-dropdown-footer">
+              <span>↑↓ Navigate · Enter to open highlighted or Analyze all</span>
+              <span>Esc to close</span>
+            </div>
           </div>
         )}
       </div>
@@ -351,8 +565,8 @@ export function SearchHero({
       {analyzing && (
         <div className="text-xs muted">
           {stage1Done
-            ? 'Stage 1 complete. Running Stage 2 (Qwen3-VL-4B OCR & attribute extraction on CPU)… you can cancel anytime.'
-            : 'Running Stage 1 (Exact + FTS5 + RapidFuzz + ONNX vector search)…'}
+            ? 'Stage 1 complete. Running Stage 2 (Qwen3-VL-4B OCR & functional purpose analysis on CPU)… you can cancel anytime.'
+            : 'Running Stage 1 (Exact + FTS5 + Functional Concepts + RapidFuzz + ONNX vectors)…'}
         </div>
       )}
     </section>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeftRight, Sparkles, Wand2 } from 'lucide-react';
+import { ArrowLeftRight, ScanSearch, Sparkles, Wand2 } from 'lucide-react';
 import { api } from '../api/client';
-import type { HealthData, Item, RuleSuggestion } from '../types';
+import type { HealthData, Item, RuleSuggestion, TaxonomyFacets } from '../types';
 import { CodeAnatomyBadge } from './CodeAnatomyBadge';
 
 interface Props {
@@ -14,25 +14,51 @@ interface Props {
 type QueueTab = 'unassigned' | 'nonmanual' | 'legacy' | 'swapped' | 'dups' | 'conflicts';
 
 export function BackfillQueue({ stats, onSelectItem, onChanged, onCopy }: Props) {
-  const [tab, setTab] = useState<QueueTab>('swapped');
+  const initialTab: QueueTab =
+    (stats?.swapped || 0) > 0
+      ? 'swapped'
+      : (stats?.sync_conflicts || 0) > 0
+      ? 'conflicts'
+      : (stats?.dup_clusters || 0) > 0
+      ? 'dups'
+      : 'unassigned';
+
+  const [tab, setTab] = useState<QueueTab>(initialTab);
+  const [q, setQ] = useState('');
+  const [itemGroup, setItemGroup] = useState('');
+  const [facets, setFacets] = useState<TaxonomyFacets | null>(null);
   const [items, setItems] = useState<Item[]>([]);
+  const [total, setTotal] = useState(0);
   const [suggestions, setSuggestions] = useState<Record<string, RuleSuggestion>>({});
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+
+  useEffect(() => {
+    api.taxonomyFacets({ record_status: 'ACTIVE' }).then(setFacets).catch(() => undefined);
+  }, []);
 
   async function load() {
-    const res = await api.listItems({ queue: tab, limit: 50, offset: 0 });
+    setErr('');
+    const res = await api.listItems({
+      queue: tab,
+      q: q.trim() || undefined,
+      item_group_erp: itemGroup || undefined,
+      limit: 50,
+      offset: 0,
+    });
     setItems(res.items);
+    setTotal(res.total);
     setSelected(new Set());
   }
 
   useEffect(() => {
-    load().catch((e) => setMsg(e.message));
-  }, [tab]);
+    load().catch((e) => setErr(e instanceof Error ? e.message : 'Failed to load queue'));
+  }, [tab, q, itemGroup]);
 
   async function runRuleSuggestions() {
-    setBusy(true); setMsg('');
+    setBusy(true); setMsg(''); setErr('');
     try {
       const displayedIds = items.map((i) => i.id);
       const res = await api.backfillSuggestRules(tab, 50, 0, displayedIds);
@@ -41,7 +67,7 @@ export function BackfillQueue({ stats, onSelectItem, onChanged, onCopy }: Props)
       setSuggestions((prev) => ({ ...prev, ...map }));
       setMsg(`Generated ${res.count} rule-based suggestions.`);
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : 'Failed');
+      setErr(e instanceof Error ? e.message : 'Failed');
     } finally {
       setBusy(false);
     }
@@ -50,7 +76,7 @@ export function BackfillQueue({ stats, onSelectItem, onChanged, onCopy }: Props)
   async function runAiSuggestions() {
     const ids = selected.size > 0 ? Array.from(selected).slice(0, 25) : items.slice(0, 10).map((i) => i.id);
     if (ids.length === 0) return;
-    setBusy(true); setMsg('');
+    setBusy(true); setMsg(''); setErr('');
     try {
       const res = await api.backfillSuggestAi(ids);
       const map: Record<string, RuleSuggestion> = {};
@@ -58,7 +84,20 @@ export function BackfillQueue({ stats, onSelectItem, onChanged, onCopy }: Props)
       setSuggestions((prev) => ({ ...prev, ...map }));
       setMsg(`AI VLM suggested ${res.suggestions.length} item(s).`);
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : 'AI VLM unavailable');
+      setErr(e instanceof Error ? e.message : 'AI VLM unavailable');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runSimilarityScan() {
+    setBusy(true); setMsg(''); setErr('');
+    try {
+      const res = await api.scanSimilarDuplicates();
+      await load();
+      onChanged(`Similarity scan finished: ${res.clusters_created} new, ${res.clusters_updated} updated same-use cluster(s).`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Scan failed');
     } finally {
       setBusy(false);
     }
@@ -81,13 +120,13 @@ export function BackfillQueue({ stats, onSelectItem, onChanged, onCopy }: Props)
       setMsg('Select rows that have valid suggestions first.');
       return;
     }
-    setBusy(true); setMsg('');
+    setBusy(true); setMsg(''); setErr('');
     try {
       const res = await api.backfillCommit(payload);
       await load();
       onChanged(`Committed ${res.committed.length} code(s)` + (res.errors.length ? ` (${res.errors.length} error)` : ''));
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : 'Commit failed');
+      setErr(e instanceof Error ? e.message : 'Commit failed');
     } finally {
       setBusy(false);
     }
@@ -106,22 +145,29 @@ export function BackfillQueue({ stats, onSelectItem, onChanged, onCopy }: Props)
     <section className="glass-card stack">
       <div className="between">
         <div>
-          <h2 style={{ margin: 0, fontSize: 18 }}>Backfill & Data Cleanup Queue</h2>
-          <div className="text-xs muted">Fast rule-based batch suggestions + optional AI VLM (10–25 rows at a time)</div>
+          <h2 style={{ margin: 0, fontSize: 18 }}>Backfill & Data Cleanup Queue ({total.toLocaleString()})</h2>
+          <div className="text-xs muted">Fast rule-based batch suggestions, same-use similarity scan, and optional AI VLM</div>
         </div>
-        {(tab === 'unassigned' || tab === 'nonmanual' || tab === 'legacy') && (
-          <div className="row">
-            <button className="btn btn-sm" disabled={busy} onClick={runRuleSuggestions}>
-              <Wand2 size={13} /> Rule Suggestions
+        <div className="row">
+          {tab === 'dups' && (
+            <button className="btn btn-primary btn-sm" disabled={busy} onClick={runSimilarityScan}>
+              <ScanSearch size={13} /> Scan Similar Items
             </button>
-            <button className="btn btn-sm" disabled={busy} onClick={runAiSuggestions}>
-              <Sparkles size={13} /> Ask AI VLM
-            </button>
-            <button className="btn btn-primary btn-sm" disabled={busy || selected.size === 0} onClick={commitSelected}>
-              Approve Selected ({selected.size})
-            </button>
-          </div>
-        )}
+          )}
+          {(tab === 'unassigned' || tab === 'nonmanual' || tab === 'legacy') && (
+            <>
+              <button className="btn btn-sm" disabled={busy} onClick={runRuleSuggestions}>
+                <Wand2 size={13} /> Rule Suggestions
+              </button>
+              <button className="btn btn-sm" disabled={busy} onClick={runAiSuggestions}>
+                <Sparkles size={13} /> Ask AI VLM
+              </button>
+              <button className="btn btn-primary btn-sm" disabled={busy || selected.size === 0} onClick={commitSelected}>
+                Approve Selected ({selected.size})
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       <div className="row">
@@ -136,6 +182,27 @@ export function BackfillQueue({ stats, onSelectItem, onChanged, onCopy }: Props)
         ))}
       </div>
 
+      {/* Inline Search & ERP Sub-Category Filter */}
+      <div className="row">
+        <input
+          className="input"
+          style={{ flex: '2 1 220px' }}
+          placeholder="Filter queue items by name, ERP ID, OEM, legacy code…"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+        <select className="select" style={{ flex: '1 1 200px' }} value={itemGroup} onChange={(e) => setItemGroup(e.target.value)}>
+          <option value="">All ERP Sub-Categories</option>
+          {(facets?.item_groups || []).map((g) => (
+            <option key={g.name} value={g.name}>{g.name} ({g.item_count})</option>
+          ))}
+        </select>
+        {(q || itemGroup) && (
+          <button className="btn btn-sm" onClick={() => { setQ(''); setItemGroup(''); }}>Clear</button>
+        )}
+      </div>
+
+      {err && <div className="chip err">{err}</div>}
       {msg && <div className="chip info">{msg}</div>}
 
       <div className="table-wrap">
@@ -150,9 +217,9 @@ export function BackfillQueue({ stats, onSelectItem, onChanged, onCopy }: Props)
                 />
               </th>
               <th>ERP ID</th>
-              <th>Item Name</th>
+              <th>Item Name & Sub-Category</th>
               <th>Current / Legacy / Short</th>
-              <th>Suggested Official Code</th>
+              <th>Suggested Code / Cluster</th>
               <th>Action</th>
             </tr>
           </thead>
@@ -176,7 +243,9 @@ export function BackfillQueue({ stats, onSelectItem, onChanged, onCopy }: Props)
                   <td className="mono">{it.erp_id || '—'}</td>
                   <td>
                     <b>{it.standardized_name}</b>
-                    <div className="text-xs muted">{it.item_group_erp || '—'}</div>
+                    <div className="text-xs muted">
+                      {it.parent_group_erp ? `${it.parent_group_erp} › ` : ''}{it.item_group_erp || '—'}
+                    </div>
                   </td>
                   <td className="mono text-xs">
                     {it.swapped_short_flag ? (
@@ -198,6 +267,13 @@ export function BackfillQueue({ stats, onSelectItem, onChanged, onCopy }: Props)
                       </div>
                     ) : sug?.error ? (
                       <span className="chip err">{sug.error}</span>
+                    ) : it.dup_cluster_id ? (
+                      <div>
+                        <span className={`chip ${it.dup_cluster_type === 'FUNCTIONAL' ? 'warn' : 'info'}`}>
+                          {it.dup_cluster_type === 'FUNCTIONAL' ? 'SAME FUNCTION' : 'EXACT DUP'}
+                        </span>
+                        {it.dup_cluster_reason && <div className="text-xs muted" style={{ marginTop: 2 }}>{it.dup_cluster_reason}</div>}
+                      </div>
                     ) : (
                       <span className="text-xs muted">—</span>
                     )}
@@ -216,6 +292,18 @@ export function BackfillQueue({ stats, onSelectItem, onChanged, onCopy }: Props)
                           <ArrowLeftRight size={12} /> Swap Fix
                         </button>
                       )}
+                      {tab === 'dups' && it.dup_cluster_id && (
+                        <button
+                          className="btn btn-sm"
+                          onClick={async () => {
+                            await api.dismissCluster(it.dup_cluster_id!);
+                            await load();
+                            onChanged('Cluster dismissed (Not Same)');
+                          }}
+                        >
+                          Not Same
+                        </button>
+                      )}
                       <button className="btn btn-sm" onClick={() => onSelectItem(it.id)}>Open</button>
                     </div>
                   </td>
@@ -223,7 +311,7 @@ export function BackfillQueue({ stats, onSelectItem, onChanged, onCopy }: Props)
               );
             })}
             {items.length === 0 && (
-              <tr><td colSpan={6} className="muted">Queue is empty.</td></tr>
+              <tr><td colSpan={6} className="muted">No items match this queue/filter.</td></tr>
             )}
           </tbody>
         </table>

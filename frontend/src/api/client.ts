@@ -3,11 +3,15 @@ import type {
   BackupSnapshot,
   CodePreview,
   DeviceConfig,
+  FunctionalConcept,
   HealthData,
   Item,
   MasterCategory,
   RuleSuggestion,
   SearchResult,
+  SimilarityMatch,
+  TaxonomyFacets,
+  UpdateStatus,
 } from '../types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -46,13 +50,32 @@ export const api = {
       body: JSON.stringify({ filename }),
     }),
 
-  searchText: (q: string, limit = 10) =>
-    request<{ query: string; count: number; results: SearchResult[] }>(
-      `/api/search/text?q=${encodeURIComponent(q)}&limit=${limit}`
-    ),
+  rebuildIndex: () =>
+    request<{ fts_indexed: number; text_indexed: number; image_indexed: number }>('/api/system/rebuild-index', {
+      method: 'POST',
+    }),
+
+  searchText: (
+    q: string,
+    limit = 10,
+    scope?: { master_code?: string; group_code?: string; parent_group_erp?: string; item_group_erp?: string }
+  ) => {
+    const sp = new URLSearchParams({ q, limit: String(limit) });
+    if (scope?.master_code) sp.set('master_code', scope.master_code);
+    if (scope?.group_code) sp.set('group_code', scope.group_code);
+    if (scope?.parent_group_erp) sp.set('parent_group_erp', scope.parent_group_erp);
+    if (scope?.item_group_erp) sp.set('item_group_erp', scope.item_group_erp);
+    return request<{ query: string; count: number; results: SearchResult[] }>(`/api/search/text?${sp.toString()}`);
+  },
 
   async analyzeStream(
-    params: { q: string; useAi: boolean; files: File[]; signal?: AbortSignal },
+    params: {
+      q: string;
+      useAi: boolean;
+      files: File[];
+      scope?: { master_code?: string; group_code?: string; parent_group_erp?: string; item_group_erp?: string };
+      signal?: AbortSignal;
+    },
     handlers: {
       onStage1: (res: AnalysisResult) => void;
       onStage2: (res: AnalysisResult | { skipped: true; reason: string; detail?: string }) => void;
@@ -61,7 +84,11 @@ export const api = {
     const fd = new FormData();
     fd.append('q', params.q);
     fd.append('use_ai', params.useAi ? 'true' : 'false');
-    params.files.slice(0, 5).forEach((f) => fd.append('files', f));
+    if (params.scope?.master_code) fd.append('master_code', params.scope.master_code);
+    if (params.scope?.group_code) fd.append('group_code', params.scope.group_code);
+    if (params.scope?.parent_group_erp) fd.append('parent_group_erp', params.scope.parent_group_erp);
+    if (params.scope?.item_group_erp) fd.append('item_group_erp', params.scope.item_group_erp);
+    params.files.slice(0, 5).forEach((f) => fd.append('files', f, f.name || `photo-${Date.now()}.jpg`));
 
     const resp = await fetch('/api/agent/analyze', {
       method: 'POST',
@@ -109,8 +136,37 @@ export const api = {
     Object.entries(params).forEach(([k, v]) => {
       if (v !== undefined && v !== '') sp.set(k, String(v));
     });
-    return request<{ total: number; limit: number; offset: number; items: Item[] }>(`/api/items?${sp.toString()}`);
+    return request<{
+      total: number;
+      limit: number;
+      offset: number;
+      taxonomy_mode?: string;
+      suggested_unnumbered_count?: number;
+      items: Item[];
+    }>(`/api/items?${sp.toString()}`);
   },
+  checkSimilarity: (body: { query_text: string; item_group_erp?: string; master_code?: string; exclude_id?: string; limit?: number }) =>
+    request<{ concepts: FunctionalConcept[]; matches: SimilarityMatch[] }>('/api/items/check-similarity', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  addAlias: (itemId: string, alias: string, source = 'LEARNED') =>
+    request<{ item: Item; added_alias: string; already_existed: boolean }>(`/api/items/${itemId}/add-alias`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ alias, source }),
+    }),
+  scanSimilarDuplicates: () =>
+    request<{ clusters_created: number; clusters_updated: number }>('/api/duplicates/scan-similar', {
+      method: 'POST',
+    }),
+  dismissPair: (item_id_a: string, item_id_b: string, reason = '') =>
+    request<{ pair_key: string; status: string }>('/api/duplicates/dismiss-pair', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ item_id_a, item_id_b, reason }),
+    }),
   getItem: (id: string) => request<Item>(`/api/items/${id}`),
   createItem: (body: Record<string, unknown>) =>
     request<Item>('/api/items', {
@@ -154,6 +210,19 @@ export const api = {
       masters: MasterCategory[];
       nonmanual_suggestions: { legacy_prefix: string; suggested_master: string; suggested_group: string; note: string }[];
     }>('/api/taxonomy'),
+  taxonomyFacets: (params?: { record_status?: string; parent_group_erp?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.record_status) sp.set('record_status', params.record_status);
+    if (params?.parent_group_erp) sp.set('parent_group_erp', params.parent_group_erp);
+    return request<TaxonomyFacets>(`/api/taxonomy/facets?${sp.toString()}`);
+  },
+  listConcepts: () => request<FunctionalConcept[]>('/api/taxonomy/concepts'),
+  upsertConcept: (body: { concept_code: string; label: string; terms: string[]; category_hint: string; caution_note: string }) =>
+    request<FunctionalConcept>('/api/taxonomy/concepts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
   previewCode: (mt: string, gr: string, tp: string, spec: string) =>
     request<CodePreview>(
       `/api/taxonomy/preview-code?mt=${encodeURIComponent(mt)}&gr=${encodeURIComponent(gr)}&tp=${encodeURIComponent(tp)}&spec=${encodeURIComponent(spec || '000')}`
@@ -281,8 +350,30 @@ export const api = {
     fd.append('overwrite_curated', overwriteCurated ? 'true' : 'false');
     return request<Record<string, number>>('/api/import/commit', { method: 'POST', body: fd });
   },
+  updateErpChecklist: (itemId: string, body: { checklist?: Record<string, boolean>; erp_id?: string | null; remind_after?: string | null }) =>
+    request<Item>(`/api/items/${itemId}/erp-checklist`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  markErpAdded: (itemId: string, body: { erp_id?: string | null; note?: string | null }) =>
+    request<Item>(`/api/items/${itemId}/mark-erp-added`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  updateStatus: () => request<UpdateStatus>('/api/updates/status'),
+  checkUpdate: () => request<UpdateStatus>('/api/updates/check', { method: 'POST' }),
+  downloadUpdate: () => request<UpdateStatus>('/api/updates/download', { method: 'POST' }),
+  applyUpdate: () => request<{ status: string; version: string }>('/api/updates/apply', { method: 'POST' }),
+  skipUpdate: (version: string) =>
+    request<UpdateStatus>('/api/updates/skip', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ version }),
+    }),
   pendingExportIds: () =>
-    request<{ count: number; items: { id: string; erp_id: string | null; part_no: string | null; standardized_name: string }[] }>(
+    request<{ count: number; new_count: number; update_count: number; overdue_count: number; items: Item[] }>(
       '/api/export/pending-ids'
     ),
   markUploaded: (item_ids: string[]) =>

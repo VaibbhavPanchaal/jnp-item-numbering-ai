@@ -92,16 +92,23 @@ class ItemCreateRequest(BaseModel):
     alt_uoms: list[str] = Field(default_factory=list)
     hsn_code: str | None = None
     item_group_erp: str | None = None
+    parent_group_erp: str | None = None
+    item_type_erp: str | None = None
+    tax_name: str | None = None
+    purchase_account: str | None = None
     brand: str | None = None
     attributes: dict[str, Any] = Field(default_factory=dict)
     aliases: list[str] = Field(default_factory=list)
     ai_caption: str | None = None
     brand_override: bool = False
     override_reason: str | None = None
+    similarity_override: bool = False
+    similarity_override_reason: str | None = None
     escalation_id: str | None = None
 
 
 class ItemUpdateRequest(BaseModel):
+    erp_id: str | None = None
     name: str | None = None
     standardized_name: str | None = None
     short_name: str | None = None
@@ -109,6 +116,11 @@ class ItemUpdateRequest(BaseModel):
     primary_uom: str | None = None
     alt_uoms: list[str] | None = None
     hsn_code: str | None = None
+    item_group_erp: str | None = None
+    parent_group_erp: str | None = None
+    item_type_erp: str | None = None
+    tax_name: str | None = None
+    purchase_account: str | None = None
     brand: str | None = None
     attributes: dict[str, Any] | None = None
     aliases: list[str] | None = None
@@ -157,6 +169,8 @@ class DeviceSettingsRequest(BaseModel):
     operator_name: str | None = None
     nas_sync_path: str | None = None
     theme: Literal["system", "light", "dark"] | None = None
+    auto_check_updates: bool | None = None
+    skipped_update_version: str | None = None
 
 
 class BackfillCommitItem(BaseModel):
@@ -179,3 +193,41 @@ class BackfillAiRequest(BaseModel):
 
 class MarkUploadedRequest(BaseModel):
     item_ids: list[str]
+
+
+class SimilarityCheckRequest(BaseModel):
+    query_text: str = Field(min_length=1, max_length=300)
+    item_group_erp: str | None = None
+    master_code: str | None = None
+    exclude_id: str | None = None
+    limit: int = Field(default=6, ge=1, le=20)
+
+
+class AddAliasRequest(BaseModel):
+    alias: str = Field(min_length=1, max_length=120)
+    source: str = "LEARNED"
+
+
+class DismissPairRequest(BaseModel):
+    item_id_a: str
+    item_id_b: str
+    reason: str = ""
+
+
+class FunctionalConceptRequest(BaseModel):
+    concept_code: str = Field(min_length=2, max_length=48)
+    label: str = Field(min_length=2, max_length=120)
+    terms: list[str] = Field(min_length=1)
+    category_hint: str = ""
+    caution_note: str = ""
+
+
+class ErpChecklistUpdateRequest(BaseModel):
+    checklist: dict[str, bool] = Field(default_factory=dict)
+    erp_id: str | None = None
+    remind_after: str | None = None
+
+
+class MarkErpAddedRequest(BaseModel):
+    erp_id: str | None = None
+    note: str | None = None

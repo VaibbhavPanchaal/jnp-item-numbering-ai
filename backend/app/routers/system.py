@@ -10,8 +10,9 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from app.config import save_device_config
-from app.db import backup_database, connect_db, init_db, list_backups, verify_sqlite_integrity
+from app.db import backup_database, connect_db, init_db, list_backups, rebuild_all_fts, verify_sqlite_integrity, write_tx
 from app.schemas import DeviceSettingsRequest
+from app.services.onnx_embedder import rebuild_vectors
 from app.services.storage import InvalidUploadError, safe_resolve_under
 
 router = APIRouter(prefix="/api", tags=["system"])
@@ -40,6 +41,10 @@ def update_settings(request: Request, body: DeviceSettingsRequest):
         cfg["nas_sync_path"] = body.nas_sync_path.strip()
     if body.theme is not None:
         cfg["theme"] = body.theme
+    if body.auto_check_updates is not None:
+        cfg["auto_check_updates"] = body.auto_check_updates
+    if body.skipped_update_version is not None:
+        cfg["skipped_update_version"] = body.skipped_update_version.strip()
     st.device_config = save_device_config(st.settings, cfg)
     return {"device": st.device_config}
 
@@ -93,6 +98,28 @@ def restore_backup(request: Request, body: RestoreBackupRequest):
         "safety_backup": safety.name,
         "backups": list_backups(st.settings.backups_dir),
     }
+
+
+@router.post("/system/rebuild-index")
+def rebuild_index(request: Request):
+    """Rebuild FTS5 v2 index + missing ONNX text/image vectors."""
+    st = request.app.state.ctx
+    if st.index_job.get("running"):
+        return {"status": "already_running", "index_job": st.index_job}
+    st.index_job["running"] = True
+    try:
+        with write_tx(st.conn):
+            fts_count = rebuild_all_fts(st.conn)
+        vec_stats = rebuild_vectors(st.conn, st.embedder, data_dir=st.settings.data_dir, only_missing=True)
+        result = {
+            "fts_indexed": fts_count,
+            **vec_stats,
+            "onnx": st.embedder.status(st.conn),
+        }
+        st.index_job["last_result"] = result
+        return result
+    finally:
+        st.index_job["running"] = False
 
 
 @router.post("/heartbeat")

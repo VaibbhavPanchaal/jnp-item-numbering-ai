@@ -12,8 +12,9 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import Settings
-from app.routers import health, imports, items, search, sync, taxonomy, system
+from app.routers import health, imports, items, search, sync, taxonomy, system, updates
 from app.state import AppState
+from app.version import APP_VERSION
 
 
 def _percentile(values: list[float], pct: float) -> float:
@@ -29,6 +30,9 @@ def create_app(state: AppState | None = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         if not hasattr(app.state, "ctx") or app.state.ctx is None:
             app.state.ctx = state or AppState.create(Settings())
+        # Silent background update check (only runs when frozen or enabled, never blocks startup)
+        if getattr(__import__("sys"), "frozen", False):
+            updates.start_background_update_check(app.state.ctx)
         yield
         try:
             app.state.ctx.conn.execute("PRAGMA optimize;")
@@ -36,7 +40,7 @@ def create_app(state: AppState | None = None) -> FastAPI:
         except Exception:
             pass
 
-    app = FastAPI(title="JNP AI Item Numbering System", version="1.0.2", lifespan=lifespan)
+    app = FastAPI(title="JNP AI Item Numbering System", version=APP_VERSION, lifespan=lifespan)
     if state is not None:
         app.state.ctx = state
 
@@ -81,6 +85,7 @@ def create_app(state: AppState | None = None) -> FastAPI:
         imports.router,
         sync.router,
         system.router,
+        updates.router,
     ):
         app.include_router(r)
 

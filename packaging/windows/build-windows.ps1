@@ -39,6 +39,12 @@ Copy-Item -Recurse -Force (Join-Path $Frontend "dist") (Join-Path $Stage "ui")
 Copy-Item -Recurse -Force (Join-Path $Root "runtime") (Join-Path $Stage "runtime")
 Copy-Item -Recurse -Force (Join-Path $Root "models") (Join-Path $Stage "models")
 
+$VerText = Get-Content (Join-Path $Backend "app\version.py") -Raw
+$AppVer = if ($VerText -match 'APP_VERSION\s*=\s*"([^"]+)"') { $Matches[1] } else { "0.0.0" }
+$ModVer = if ($VerText -match 'MODELS_VERSION\s*=\s*(\d+)') { [int]$Matches[1] } else { 1 }
+@{ version = $AppVer; models_version = $ModVer; built_at = (Get-Date).ToUniversalTime().ToString("o") } |
+    ConvertTo-Json | Set-Content -Path (Join-Path $Stage "version.json") -Encoding UTF8
+
 $StageData = Join-Path $Stage "data"
 New-Item -ItemType Directory -Force -Path `
     (Join-Path $StageData "images\orig"), `

@@ -19,6 +19,8 @@
 # Windows installer staging & binaries
 /build-stage/
 /dist-installer/
+/build-patch/
+/dist-patch/
 *.bin
 *.exe
 

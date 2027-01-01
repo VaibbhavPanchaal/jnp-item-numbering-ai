@@ -167,6 +167,15 @@ def decide_outcome(
             code_preview = None
 
     # Decision state selection
+    top_func = top.get("functional_match") if top else None
+    similarity_warning = bool(
+        (top and top.get("match_reason") == "FUNCTIONAL")
+        or any(c.get("functional_match") for c in candidates[:3])
+    )
+    similarity_note = None
+    if top_func:
+        similarity_note = f"Same working function: {top_func['label']} ({top_func['concept_code']}). {top_func.get('caution_note', '')}".strip()
+
     if top and top_score >= settings.match_found_threshold:
         top_item = top["item"]
         if top_item["part_no_status"] == "OFFICIAL_11" and top_item["part_no"]:
@@ -179,7 +188,10 @@ def decide_outcome(
             reason = f"Found existing ERP #{top_item['erp_id'] or 'N/A'} ({top_item['part_no_status']}) — assign an official 11-char code instead of duplicating."
     elif top and top_score >= settings.match_possible_threshold:
         outcome = "POSSIBLE_DUPLICATE"
-        reason = f"Similar item(s) found ({int(top_score * 100)}%). Compare before creating a new part number (Rule 05/06)."
+        if top_func and top.get("match_reason") == "FUNCTIONAL":
+            reason = f"Same working use-case detected ({int(top_score * 100)}%): {top_func['label']}. Compare before creating a new code (Reuse & Add Alias, or Keep Both with reason)."
+        else:
+            reason = f"Similar item(s) found ({int(top_score * 100)}%). Compare before creating a new part number (Rule 05/06)."
         if brand_warning:
             reason += " Brand/supplier difference detected — Rule 06 warning active."
     else:
@@ -195,6 +207,8 @@ def decide_outcome(
         "reason": reason,
         "standardized_name": std_name,
         "brand_warning": brand_warning or any(c.get("brand_only_diff") for c in candidates[:3]),
+        "similarity_warning": similarity_warning,
+        "similarity_note": similarity_note,
         "escalation_hint": esc_note or None,
         "suggested_master": mt,
         "suggested_group": gr,
@@ -211,6 +225,10 @@ def run_stage1(
     *,
     query_text: str,
     images_bytes: list[bytes],
+    master_code: str | None = None,
+    group_code: str | None = None,
+    parent_group_erp: str | None = None,
+    item_group_erp: str | None = None,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
     candidates = hybrid_search(
@@ -218,11 +236,19 @@ def run_stage1(
         embedder,
         query_text=query_text,
         image_bytes_list=images_bytes,
+        master_code=master_code,
+        group_code=group_code,
+        parent_group_erp=parent_group_erp,
+        item_group_erp=item_group_erp,
         limit=12,
     )
     decision = decide_outcome(conn, settings, query_text=query_text, candidates=candidates, extracted=None)
     decision["stage"] = 1
     decision["latency_ms"] = int((time.perf_counter() - t0) * 1000)
+    try:
+        decision["image_index_count"] = int(conn.execute("SELECT COUNT(*) FROM vec_image_map").fetchone()[0])
+    except Exception:
+        decision["image_index_count"] = 0
     return decision
 
 
@@ -237,16 +263,24 @@ async def run_stage2(
     operator_name: str,
     origin_pc_id: str,
     image_sha256: str | None = None,
+    master_code: str | None = None,
+    group_code: str | None = None,
+    parent_group_erp: str | None = None,
+    item_group_erp: str | None = None,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
     extracted = await llama_client.analyze_item(query_text=query_text, images_bytes=images_bytes)
-    # Re-run hybrid search enriched with OCR / OEM / extracted name
+    aliases_val = extracted.get("search_aliases")
+    alias_str = " ".join(str(a) for a in aliases_val) if isinstance(aliases_val, list) else str(aliases_val or "")
+    # Re-run hybrid search enriched with OCR / OEM / extracted name / functional purpose / aliases
     enriched_query = " ".join(
         part for part in [
             query_text,
             str(extracted.get("oem_part_no") or ""),
             str(extracted.get("standardized_name") or extracted.get("raw_name") or ""),
             str(extracted.get("ocr_text") or ""),
+            str(extracted.get("functional_purpose") or ""),
+            alias_str,
         ]
         if part.strip()
     )
@@ -255,6 +289,10 @@ async def run_stage2(
         embedder,
         query_text=enriched_query,
         image_bytes_list=images_bytes,
+        master_code=master_code,
+        group_code=group_code,
+        parent_group_erp=parent_group_erp,
+        item_group_erp=item_group_erp,
         limit=12,
     )
     decision = decide_outcome(

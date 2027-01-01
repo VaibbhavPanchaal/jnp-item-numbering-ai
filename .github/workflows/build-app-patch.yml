@@ -1,0 +1,108 @@
+name: Build App-Only Update Patch
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/app/version.py"
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-app-patch:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Read APP_VERSION & MODELS_VERSION
+        id: ver
+        shell: pwsh
+        run: |
+          $Text = Get-Content "backend\app\version.py" -Raw
+          if ($Text -match 'APP_VERSION\s*=\s*"([^"]+)"') { $AppVer = $Matches[1] } else { throw "APP_VERSION not found" }
+          if ($Text -match 'MODELS_VERSION\s*=\s*(\d+)') { $ModVer = $Matches[1] } else { $ModVer = "1" }
+          "version=$AppVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=v$AppVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "models_version=$ModVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Building app patch for v$AppVer (models_version=$ModVer)"
+
+      - name: Build React Frontend
+        shell: pwsh
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build PyInstaller EXE (--onedir, skips 3.2 GB AI models)
+        shell: pwsh
+        working-directory: backend
+        run: |
+          uv sync --extra windows-build --python 3.12
+          uv run pyinstaller --noconfirm --clean "..\packaging\windows\JNP-ItemNumbering.spec"
+
+      - name: Pack App-Only Patch Zip & Manifest
+        id: pack
+        shell: pwsh
+        run: |
+          $Ver = "${{ steps.ver.outputs.version }}"
+          $Tag = "${{ steps.ver.outputs.tag }}"
+          $ModVer = [int]"${{ steps.ver.outputs.models_version }}"
+          $PatchDir = "build-patch\stage"
+          $OutDir = "dist-patch"
+          if (Test-Path "build-patch") { Remove-Item -Recurse -Force "build-patch" }
+          if (Test-Path $OutDir) { Remove-Item -Recurse -Force $OutDir }
+          New-Item -ItemType Directory -Force -Path $PatchDir, $OutDir | Out-Null
+
+          Copy-Item -Recurse -Force "backend\dist\JNP-ItemNumbering\*" $PatchDir
+          Copy-Item -Recurse -Force "frontend\dist" (Join-Path $PatchDir "ui")
+          @{ version = $Ver; models_version = $ModVer; built_at = (Get-Date).ToUniversalTime().ToString("o") } |
+            ConvertTo-Json | Set-Content -Path (Join-Path $PatchDir "version.json") -Encoding UTF8
+
+          $PatchName = "JNP-AppPatch-$Tag.zip"
+          $PatchPath = Join-Path $OutDir $PatchName
+          Compress-Archive -Path "$PatchDir\*" -DestinationPath $PatchPath -CompressionLevel Optimal
+          $Hash = (Get-FileHash -Path $PatchPath -Algorithm SHA256).Hash.ToLower()
+          $Size = (Get-Item $PatchPath).Length
+          $Notes = (git log -1 --pretty=%B).Trim()
+          if ($Notes.Length -gt 500) { $Notes = $Notes.Substring(0, 500) }
+
+          $Manifest = @{
+            version = $Ver
+            tag = $Tag
+            models_version = $ModVer
+            patch_asset = $PatchName
+            patch_url = "https://github.com/${{ github.repository }}/releases/download/$Tag/$PatchName"
+            patch_sha256 = $Hash
+            patch_size_bytes = $Size
+            full_release_url = "https://github.com/${{ github.repository }}/releases/tag/$Tag"
+            release_notes = $Notes
+          }
+          $Manifest | ConvertTo-Json | Set-Content -Path (Join-Path $OutDir "update-manifest.json") -Encoding UTF8
+          Write-Host "Created $PatchName ($([math]::Round($Size/1MB,1)) MB) sha256=$Hash"
+
+      - name: Upload Patch Release Assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $Tag = "${{ steps.ver.outputs.tag }}"
+          $Files = Get-ChildItem "dist-patch\*" -File | ForEach-Object { $_.FullName }
+          $Exists = gh release view $Tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $Tag $Files --clobber
+          } else {
+            gh release create $Tag $Files --latest --title "JNP AI Item Numbering $Tag" --notes "App-only delta update patch (~50 MB). Existing installs update automatically in-app without re-downloading AI models."
+          }

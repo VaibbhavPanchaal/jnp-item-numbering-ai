@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, HelpCircle, PlusCircle, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, HelpCircle, PlusCircle, ShieldAlert, Tag } from 'lucide-react';
 import { api } from '../api/client';
-import type { AnalysisResult, CodePreview, MasterCategory } from '../types';
+import type { AnalysisResult, CodePreview, MasterCategory, SimilarityMatch } from '../types';
 import { CodeAnatomyBadge } from './CodeAnatomyBadge';
 
 interface Props {
   result: AnalysisResult;
+  originalQuery?: string;
   stage2Note: string | null;
+  stage2Detail?: string | null;
   masters: MasterCategory[];
   queryFiles: File[];
   onCopy: (code: string) => void;
@@ -24,7 +26,9 @@ const BANNER_META = {
 
 export function DecisionView({
   result,
+  originalQuery,
   stage2Note,
+  stage2Detail,
   masters,
   queryFiles,
   onCopy,
@@ -39,10 +43,14 @@ export function DecisionView({
   const [gr, setGr] = useState(result.code_preview?.group_code || result.suggested_group || 'CM');
   const [tp, setTp] = useState(result.code_preview?.type_code || 'GN');
   const [spec, setSpec] = useState(result.code_preview?.spec_code || '000');
+  const [typeOptions, setTypeOptions] = useState<{ type_code: string; type_name: string }[]>([]);
   const [preview, setPreview] = useState<CodePreview | null>(result.code_preview);
   const [previewErr, setPreviewErr] = useState('');
   const [brandOverride, setBrandOverride] = useState(false);
   const [overrideReason, setOverrideReason] = useState('');
+  const [simMatches, setSimMatches] = useState<SimilarityMatch[]>([]);
+  const [simOverride, setSimOverride] = useState(false);
+  const [simOverrideReason, setSimOverrideReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
 
@@ -53,10 +61,20 @@ export function DecisionView({
     setTp(result.code_preview?.type_code || 'GN');
     setSpec(result.code_preview?.spec_code || '000');
     setPreview(result.code_preview);
+    setSimOverride(false);
+    setSimOverrideReason('');
+    setBrandOverride(false);
+    setOverrideReason('');
   }, [result]);
 
   const activeMaster = masters.find((m) => m.code === mt);
   const validGroups = activeMaster?.groups || [];
+
+  // Fetch approved Type Codes for selected Master + Sub-Category
+  useEffect(() => {
+    if (!mt || !gr) return;
+    api.listTypes(mt, gr).then((list) => setTypeOptions(list)).catch(() => setTypeOptions([]));
+  }, [mt, gr]);
 
   useEffect(() => {
     if (!mt || !gr || !tp) return;
@@ -76,6 +94,22 @@ export function DecisionView({
     }, 180);
     return () => window.clearTimeout(timer);
   }, [mt, gr, tp, spec, validGroups.length]);
+
+  // Live Auto Functional Similarity check as user types/edits item name
+  useEffect(() => {
+    const q = name.trim();
+    if (q.length < 3) {
+      setSimMatches([]);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      api
+        .checkSimilarity({ query_text: q, master_code: mt, limit: 5 })
+        .then((res) => setSimMatches(res.matches))
+        .catch(() => setSimMatches([]));
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [name, mt]);
 
   async function attachQueryFiles(itemId: string) {
     for (const f of queryFiles.slice(0, 5)) {
@@ -106,14 +140,43 @@ export function DecisionView({
     }
   }
 
+  async function handleReuseWithAlias(targetItemId: string, targetName: string) {
+    const aliasText = (originalQuery || name || '').trim();
+    if (!aliasText) return;
+    setBusy(true);
+    setMsg('');
+    try {
+      const res = await api.addAlias(targetItemId, aliasText, 'LEARNED');
+      onCreatedOrAssigned(
+        res.already_existed
+          ? `Reusing ${targetName} (alias "${res.added_alias}" already saved)`
+          : `Saved alias "${res.added_alias}" on ${targetName} — future searches will match automatically!`
+      );
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : 'Could not save alias');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const hasSimilarityAlert = Boolean(result.similarity_warning || simMatches.length > 0);
+
   async function handleCreateNew() {
     if (result.brand_warning && brandOverride && !overrideReason.trim()) {
       setMsg('Enter a short reason for Rule 06 brand override.');
       return;
     }
+    if (hasSimilarityAlert && (!simOverride || !simOverrideReason.trim())) {
+      setMsg('Similar item(s) found by function/use. Reuse an existing item or tick "Keep Both" and enter a short reason.');
+      return;
+    }
     setBusy(true);
     setMsg('');
     try {
+      const extAliases = Array.isArray(result.extracted?.search_aliases)
+        ? (result.extracted?.search_aliases as unknown[]).map((x) => String(x || '').trim()).filter(Boolean)
+        : [];
+      const purpose = String(result.extracted?.functional_purpose || '').trim();
       const created = await api.createItem({
         name: name.trim(),
         master_code: mt,
@@ -123,8 +186,12 @@ export function DecisionView({
         brand: String(result.extracted?.brand || '') || undefined,
         oem_part_no: String(result.extracted?.oem_part_no || '') || undefined,
         ai_caption: String(result.extracted?.visual_caption || '') || undefined,
+        attributes: purpose ? { functional_purpose: purpose } : {},
+        aliases: extAliases,
         brand_override: brandOverride,
         override_reason: brandOverride ? overrideReason.trim() : undefined,
+        similarity_override: hasSimilarityAlert && simOverride,
+        similarity_override_reason: hasSimilarityAlert && simOverride ? simOverrideReason.trim() : undefined,
       });
       await attachQueryFiles(created.id);
       onCreatedOrAssigned(`Created ${created.part_no} — ${created.standardized_name}`);
@@ -154,6 +221,7 @@ export function DecisionView({
   }
 
   const topCandidate = result.candidates[0];
+  const aliasLabel = (originalQuery || name || '').trim().toUpperCase().slice(0, 32);
 
   return (
     <section className="glass-card stack">
@@ -174,6 +242,69 @@ export function DecisionView({
 
       <div className="text-sm">{result.reason}</div>
 
+      {/* Show real Stage 2 diagnostic detail when AI/VLM was skipped or errored */}
+      {stage2Detail && (
+        <div className="glass-card text-xs" style={{ padding: 10, background: 'var(--bg-subtle)', borderColor: 'var(--border)' }}>
+          <b>AI / Photo Search Info:</b> {stage2Detail}
+        </div>
+      )}
+
+      {/* Auto Functional Item Similarity Warning (Different Name, Same Use) */}
+      {hasSimilarityAlert && (
+        <div
+          className="glass-card stack"
+          style={{ padding: 12, gap: 8, borderColor: 'var(--warning)', background: 'var(--warning-soft)' }}
+        >
+          <div className="row" style={{ gap: 8 }}>
+            <AlertTriangle size={16} color="var(--warning)" />
+            <b className="text-sm">Same Function / Category of Use Detected</b>
+          </div>
+          {result.similarity_note && <div className="text-xs">{result.similarity_note}</div>}
+          {simMatches.length > 0 && (
+            <div className="stack" style={{ gap: 6 }}>
+              {simMatches.slice(0, 4).map((m) => (
+                <div key={m.item_id} className="between" style={{ padding: '6px 10px', borderRadius: 8, background: 'var(--bg-solid)' }}>
+                  <div>
+                    <div className="row" style={{ gap: 6 }}>
+                      <b className="text-xs">{m.standardized_name}</b>
+                      <span className="chip warn">{m.match_type === 'FUNCTIONAL' ? 'SAME USE' : 'SEMANTIC'} {Math.round(m.score * 100)}%</span>
+                      {m.part_no && <span className="chip mono">{m.part_no}</span>}
+                    </div>
+                    <div className="text-xs muted">
+                      ERP #{m.erp_id || '—'} · {m.parent_group_erp ? `${m.parent_group_erp} › ` : ''}{m.item_group_erp || '—'} · {m.reason}
+                    </div>
+                    {m.caution_note && <div className="text-xs muted">{m.caution_note}</div>}
+                  </div>
+                  <div className="row" style={{ gap: 6 }}>
+                    <button
+                      className="btn btn-sm btn-primary"
+                      disabled={busy}
+                      onClick={() => handleReuseWithAlias(m.item_id, m.standardized_name)}
+                      title={`Keep existing item and save "${aliasLabel}" as a searchable alias`}
+                    >
+                      <Tag size={12} /> Reuse & Save Alias
+                    </button>
+                    <button className="btn btn-sm" onClick={() => onSelectItem(m.item_id)}>Open</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <label className="row text-xs" style={{ cursor: 'pointer' }}>
+            <input type="checkbox" checked={simOverride} onChange={(e) => setSimOverride(e.target.checked)} />
+            Keep Both (different technical spec or working use)
+          </label>
+          {simOverride && (
+            <input
+              className="input"
+              placeholder="Required reason (e.g., high-voltage rated vs general packing tape)…"
+              value={simOverrideReason}
+              onChange={(e) => setSimOverrideReason(e.target.value)}
+            />
+          )}
+        </div>
+      )}
+
       {result.brand_warning && (
         <div
           className="glass-card"
@@ -187,11 +318,7 @@ export function DecisionView({
             An item with the same technical spec already exists. Reuse it unless you explicitly need a brand-specific part number.
           </div>
           <label className="row text-xs" style={{ marginTop: 8, cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={brandOverride}
-              onChange={(e) => setBrandOverride(e.target.checked)}
-            />
+            <input type="checkbox" checked={brandOverride} onChange={(e) => setBrandOverride(e.target.checked)} />
             Manual override: split by brand
           </label>
           {brandOverride && (
@@ -213,10 +340,10 @@ export function DecisionView({
           </div>
           <div className="row text-xs">
             {Object.entries(result.extracted)
-              .filter(([, v]) => v && String(v).trim() !== '')
+              .filter(([, v]) => v && (Array.isArray(v) ? v.length > 0 : String(v).trim() !== ''))
               .map(([k, v]) => (
                 <span key={k} className="chip">
-                  <b>{k}:</b> {String(v)}
+                  <b>{k}:</b> {Array.isArray(v) ? v.join(', ') : String(v)}
                 </span>
               ))}
           </div>
@@ -224,19 +351,13 @@ export function DecisionView({
       )}
 
       {/* Segment Builder (read-only live preview) */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '2fr 1fr 1fr 1fr 1fr',
-          gap: 10,
-        }}
-      >
+      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr 1fr', gap: 10 }}>
         <div>
           <label className="text-xs muted">Standardized Name (UPPERCASE)</label>
           <input className="input" value={name} onChange={(e) => setName(e.target.value.toUpperCase())} />
         </div>
         <div>
-          <label className="text-xs muted">Master (1-2)</label>
+          <label className="text-xs muted">Official Master (1-2)</label>
           <select className="select" value={mt} onChange={(e) => setMt(e.target.value)}>
             {masters
               .filter((m) => m.has_subcategories)
@@ -248,7 +369,7 @@ export function DecisionView({
           </select>
         </div>
         <div>
-          <label className="text-xs muted">Group (3-4)</label>
+          <label className="text-xs muted">Sub-Category / Group (3-4)</label>
           <select className="select" value={gr} onChange={(e) => setGr(e.target.value)}>
             {validGroups.map((g) => (
               <option key={g.group_code} value={g.group_code}>
@@ -261,10 +382,16 @@ export function DecisionView({
           <label className="text-xs muted">Type (5-6)</label>
           <input
             className="input mono"
+            list="jnp-type-options"
             maxLength={2}
             value={tp}
             onChange={(e) => setTp(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
           />
+          <datalist id="jnp-type-options">
+            {typeOptions.map((t) => (
+              <option key={t.type_code} value={t.type_code}>{t.type_code} — {t.type_name}</option>
+            ))}
+          </datalist>
         </div>
         <div>
           <label className="text-xs muted">Spec (7-9)</label>
@@ -323,7 +450,7 @@ export function DecisionView({
                   <th>Match</th>
                   <th>ERP ID</th>
                   <th>Item Name</th>
-                  <th>Group</th>
+                  <th>Category › Sub-Category</th>
                   <th>Code / Status</th>
                   <th></th>
                 </tr>
@@ -332,16 +459,22 @@ export function DecisionView({
                 {result.candidates.map((c) => (
                   <tr key={c.item.id}>
                     <td>
-                      <span className={`chip ${c.score >= 0.85 ? 'ok' : c.score >= 0.55 ? 'warn' : ''}`}>
-                        {Math.round(c.score * 100)}% {c.match_reason}
+                      <span className={`chip ${c.match_reason === 'FUNCTIONAL' ? 'warn' : c.score >= 0.85 ? 'ok' : c.score >= 0.55 ? 'warn' : ''}`}>
+                        {Math.round(c.score * 100)}% {c.match_reason === 'FUNCTIONAL' ? 'SAME USE' : c.match_reason}
                       </span>
                     </td>
                     <td className="mono">{c.item.erp_id || '—'}</td>
                     <td>
                       <b>{c.item.standardized_name}</b>
                       {c.brand_only_diff && <span className="chip warn" style={{ marginLeft: 6 }}>Brand diff</span>}
+                      {c.functional_match && (
+                        <div className="text-xs muted">{c.functional_match.label}</div>
+                      )}
                     </td>
-                    <td className="text-xs muted">{c.item.item_group_erp || '—'}</td>
+                    <td className="text-xs muted">
+                      {c.item.parent_group_erp ? `${c.item.parent_group_erp} › ` : ''}
+                      {c.item.item_group_erp || '—'}
+                    </td>
                     <td>
                       {c.item.part_no ? (
                         <CodeAnatomyBadge code={c.item.part_no} compact onCopy={onCopy} />
@@ -350,7 +483,17 @@ export function DecisionView({
                       )}
                     </td>
                     <td>
-                      <button className="btn btn-sm" onClick={() => onSelectItem(c.item.id)}>Open</button>
+                      <div className="row" style={{ gap: 4 }}>
+                        <button
+                          className="btn btn-sm"
+                          disabled={busy}
+                          onClick={() => handleReuseWithAlias(c.item.id, c.item.standardized_name)}
+                          title={`Add "${aliasLabel}" as alias`}
+                        >
+                          <Tag size={11} /> Alias
+                        </button>
+                        <button className="btn btn-sm" onClick={() => onSelectItem(c.item.id)}>Open</button>
+                      </div>
                     </td>
                   </tr>
                 ))}

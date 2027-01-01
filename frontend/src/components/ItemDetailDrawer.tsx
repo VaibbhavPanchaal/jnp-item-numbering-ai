@@ -8,11 +8,12 @@ interface Props {
   itemId: string;
   masters: MasterCategory[];
   onClose: () => void;
+  onOpenChecklist?: () => void;
   onUpdated: (msg: string) => void;
   onCopy: (code: string) => void;
 }
 
-export function ItemDetailDrawer({ itemId, masters, onClose, onUpdated, onCopy }: Props) {
+export function ItemDetailDrawer({ itemId, masters, onClose, onOpenChecklist, onUpdated, onCopy }: Props) {
   const [item, setItem] = useState<Item | null>(null);
   const [name, setName] = useState('');
   const [shortName, setShortName] = useState('');
@@ -48,6 +49,12 @@ export function ItemDetailDrawer({ itemId, masters, onClose, onUpdated, onCopy }
   }, [itemId]);
 
   const groups = masters.find((m) => m.code === mt)?.groups || [];
+
+  useEffect(() => {
+    if (groups.length > 0 && !groups.some((g) => g.group_code === gr)) {
+      setGr(groups[0].group_code);
+    }
+  }, [mt, groups, gr]);
 
   async function saveEdits() {
     setBusy(true); setErr('');
@@ -130,7 +137,14 @@ export function ItemDetailDrawer({ itemId, masters, onClose, onUpdated, onCopy }
       <div className="drawer-panel stack" onClick={(e) => e.stopPropagation()}>
         <div className="between">
           <div>
-            <span className="chip mono">ERP #{item?.erp_id || 'NEW'}</span>
+            <div className="row" style={{ gap: 6 }}>
+              <span className="chip mono">ERP #{item?.erp_id || 'NEW'}</span>
+              {item?.item_group_erp && (
+                <span className="chip info">
+                  {item.parent_group_erp ? `${item.parent_group_erp} › ` : ''}{item.item_group_erp}
+                </span>
+              )}
+            </div>
             <h2 style={{ margin: '6px 0 0', fontSize: 18 }}>{item?.standardized_name || 'Loading…'}</h2>
           </div>
           <button className="btn btn-sm" onClick={onClose}><X size={15} /></button>
@@ -148,6 +162,18 @@ export function ItemDetailDrawer({ itemId, masters, onClose, onUpdated, onCopy }
               {item.legacy_part_no && <span className="chip mono">Legacy: {item.legacy_part_no}</span>}
               {item.oem_part_no && <span className="chip mono">OEM: {item.oem_part_no}</span>}
               {item.conflict_code && <span className="chip err mono">Conflict: {item.conflict_code}</span>}
+              {item.needs_erp_export && (
+                <button
+                  className="chip warn"
+                  style={{ cursor: 'pointer', border: 'none' }}
+                  onClick={() => onOpenChecklist?.()}
+                >
+                  {item.erp_sync_status === 'PENDING_ADD' ? 'Pending Add to Nway ERP' : 'Pending Update in Nway ERP'} →
+                </button>
+              )}
+              {!item.needs_erp_export && item.erp_sync_status === 'ADDED_TO_ERP' && (
+                <span className="chip ok">Added to Nway ERP</span>
+              )}
             </div>
 
             {item.swapped_short_flag && (
@@ -178,14 +204,14 @@ export function ItemDetailDrawer({ itemId, masters, onClose, onUpdated, onCopy }
                 {item.part_no_status === 'OFFICIAL_11' ? 'Re-code Official Part No.' : 'Assign Official 11-Char Part No.'}
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 8 }}>
-                <select className="select" value={mt} onChange={(e) => setMt(e.target.value)}>
+                <select className="select" value={mt} onChange={(e) => setMt(e.target.value)} title="Official Master">
                   {masters.filter((m) => m.has_subcategories).map((m) => (
-                    <option key={m.code} value={m.code}>{m.code}</option>
+                    <option key={m.code} value={m.code}>{m.code} — {m.name}</option>
                   ))}
                 </select>
-                <select className="select" value={gr} onChange={(e) => setGr(e.target.value)}>
+                <select className="select" value={gr} onChange={(e) => setGr(e.target.value)} title="Official Sub-Category (Group)">
                   {groups.map((g) => (
-                    <option key={g.group_code} value={g.group_code}>{g.group_code}</option>
+                    <option key={g.group_code} value={g.group_code}>{g.group_code} — {g.name}</option>
                   ))}
                 </select>
                 <input className="input mono" maxLength={2} value={tp} onChange={(e) => setTp(e.target.value.toUpperCase())} placeholder="TP" />
